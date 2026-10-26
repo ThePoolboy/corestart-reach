@@ -96,6 +96,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.2" date="2026-10-25">
+      <description>
+        <p>Windows reopen where you left them, and quick connects in Recent.</p>
+        <ul>
+          <li>A saved connection's SSH window opens at the same size and place as last time, maximised if you left it so (on Wayland, the same size)</li>
+          <li>Recent on the home screen lists quick connects too, up to eight items, with Save as connection and Clear Recent</li>
+          <li>Quick connect suggests addresses you used before</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-10-20">
       <description>
         <p>Recent connections on the home screen, and a Caps Lock warning.</p>

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (2026-10-25)
 
 - **Windows reopen where you left them.** A saved connection's SSH window opens at the same
   place and size as last time, maximised if you left it maximised. On Windows, RDP windows do
