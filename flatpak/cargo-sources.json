@@ -1120,14 +1120,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/crypto-bigint/crypto-bigint-0.7.5.crate",
-        "sha256": "1a52aa3fcda4e6302a9f48734f234d35d4721b96f8fe07d073f07ce9df4f0271",
-        "dest": "cargo/vendor/crypto-bigint-0.7.5"
+        "url": "https://static.crates.io/crates/crypto-bigint/crypto-bigint-0.7.9.crate",
+        "sha256": "d811ea23fdfbcce2e2d5132344d471abdb8f901ac496a0893a3df92e70525e52",
+        "dest": "cargo/vendor/crypto-bigint-0.7.9"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"1a52aa3fcda4e6302a9f48734f234d35d4721b96f8fe07d073f07ce9df4f0271\", \"files\": {}}",
-        "dest": "cargo/vendor/crypto-bigint-0.7.5",
+        "contents": "{\"package\": \"d811ea23fdfbcce2e2d5132344d471abdb8f901ac496a0893a3df92e70525e52\", \"files\": {}}",
+        "dest": "cargo/vendor/crypto-bigint-0.7.9",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1224,14 +1224,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/ctutils/ctutils-0.4.2.crate",
-        "sha256": "7d5515a3834141de9eafb9717ad39eea8247b5674e6066c404e8c4b365d2a29e",
-        "dest": "cargo/vendor/ctutils-0.4.2"
+        "url": "https://static.crates.io/crates/ctutils/ctutils-0.4.6.crate",
+        "sha256": "fe3e9d21d39e6f39ff46e03d5b621424f88ee23d8a1672c6bfc9ccc7f2da4f6a",
+        "dest": "cargo/vendor/ctutils-0.4.6"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"7d5515a3834141de9eafb9717ad39eea8247b5674e6066c404e8c4b365d2a29e\", \"files\": {}}",
-        "dest": "cargo/vendor/ctutils-0.4.2",
+        "contents": "{\"package\": \"fe3e9d21d39e6f39ff46e03d5b621424f88ee23d8a1672c6bfc9ccc7f2da4f6a\", \"files\": {}}",
+        "dest": "cargo/vendor/ctutils-0.4.6",
         "dest-filename": ".cargo-checksum.json"
     },
     {
