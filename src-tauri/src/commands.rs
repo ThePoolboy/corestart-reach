@@ -13,9 +13,10 @@ use zeroize::Zeroizing;
 use crate::error::{Result, msg};
 use crate::model::{
     ConnectionInput, CredentialInput, FolderInput, Protocol, RdpScreen, RdpSize, Resolved, Settings, Tree,
-    VaultData, parse_address,
+    VaultData, split_quick_address,
 };
 use crate::backup::{self, UiState};
+use crate::placement;
 use crate::ssh::{Sessions, SshAnswer, SshEvent};
 use crate::{rdp, vault};
 
@@ -28,21 +29,33 @@ pub struct AppState {
     last_activity: Mutex<SystemTime>,
     /// A backup that was opened to import, until you confirm or cancel.
     backup: Mutex<Option<backup::Opened>>,
+    /// Where each saved connection's session window was left.
+    windows: placement::Store,
 }
 
 impl AppState {
     pub fn new(vault_path: PathBuf) -> Self {
         Self {
-            vault_path,
             vault: Mutex::new(None),
             ssh: Sessions::default(),
             last_activity: Mutex::new(SystemTime::now()),
             backup: Mutex::new(None),
+            windows: placement::Store::load(vault_path.with_file_name("windows.json")),
+            vault_path,
         }
     }
 
     pub fn ssh(&self) -> &Sessions {
         &self.ssh
+    }
+
+    pub fn windows(&self) -> &placement::Store {
+        &self.windows
+    }
+
+    /// Forget window positions of connections that are no longer there.
+    fn forget_old_windows(&self, data: &VaultData) {
+        self.windows.retain(|id| data.connections.iter().any(|c| c.id == *id));
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<vault::Unlocked>> {
@@ -160,6 +173,7 @@ pub async fn vault_unlock(state: State<'_, AppState>, password: String) -> Resul
         .await
         .map_err(|e| msg(e.to_string()))??;
     let tree = Tree::from(&opened.data);
+    state.forget_old_windows(&opened.data);
     *state.lock() = Some(opened);
     state.touch();
     Ok(tree)
@@ -240,6 +254,7 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Restored> {
         .ok_or_else(|| msg("Choose the backup again."))?;
     let (vault, ui) = opened.restore(&state.vault_path)?;
     let tree = Tree::from(&vault.data);
+    state.forget_old_windows(&vault.data);
     *guard = Some(vault);
     Ok(Restored { tree, ui })
 }
@@ -293,10 +308,12 @@ pub async fn duplicate_connection(state: State<'_, AppState>, id: Uuid) -> Resul
 
 #[tauri::command]
 pub async fn delete_connection(state: State<'_, AppState>, id: Uuid) -> Result<Tree> {
-    state.modify(|d| {
+    let tree = state.modify(|d| {
         d.delete_connection(id);
         Ok(())
-    })
+    })?;
+    state.windows.retain(|other| *other != id);
+    Ok(tree)
 }
 
 #[tauri::command]
@@ -339,10 +356,19 @@ pub async fn move_item(
     })
 }
 
-/// Take a connection off Recent on Home.
+/// Take a connection or quick connect off Recent on Home.
 #[tauri::command]
 pub async fn remove_recent(state: State<'_, AppState>, id: Uuid) -> Result<Tree> {
-    state.modify_recent(|d| d.set_last_connected(id, None))
+    state.modify_recent(|d| d.remove_recent(id))
+}
+
+/// Empty Recent on Home.
+#[tauri::command]
+pub async fn clear_recent(state: State<'_, AppState>) -> Result<Tree> {
+    state.modify_recent(|d| {
+        d.clear_recent();
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -373,7 +399,7 @@ pub struct Saved {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ConnectOutcome {
-    /// A saved connection comes with the tree, which now has it first under Recent.
+    /// Comes with the tree, which now has the connection first under Recent.
     Launched { tree: Option<Tree> },
     /// Nothing saved to log in with; the UI should ask and call `connect` again.
     #[serde(rename_all = "camelCase")]
@@ -419,17 +445,21 @@ pub async fn connect(
     if let Some(login) = login {
         login.apply(&mut target);
     }
-    let mut outcome = launch(&app, &state, target)?;
+    let mut outcome = launch(&app, &state, target, Some(id))?;
     if let ConnectOutcome::Launched { tree } = &mut outcome {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         // The session is open either way; a failed save only leaves Recent as it was.
-        *tree = state.modify_recent(|d| d.set_last_connected(id, Some(now))).ok();
+        *tree = state.modify_recent(|d| d.set_last_connected(id, Some(now()))).ok();
     }
     Ok(outcome)
 }
 
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 /// Connect to a host that isn't saved: `server`, `server:3390`, `10.0.0.5`,
-/// `[fe80::1]:22`, or for SSH `user@server`. Nothing is written to the vault.
+/// `[fe80::1]:22`, or for SSH `user@server`. Only the address goes in the data
+/// file, for Recent on Home; the login never does.
 #[tauri::command]
 pub async fn quick_connect(
     app: AppHandle,
@@ -438,20 +468,14 @@ pub async fn quick_connect(
     address: String,
     login: Option<LoginOverride>,
 ) -> Result<ConnectOutcome> {
-    let address = address.trim();
-    // `user@host` is SSH shorthand. For RDP an @ belongs to a UPN login, not the address.
-    let (user, address) = match (protocol, address.rsplit_once('@')) {
-        (Protocol::Ssh, Some((user, host))) if !user.is_empty() => (user, host),
-        _ => ("", address),
-    };
-    let (host, port) = parse_address(address, protocol.default_port())?;
+    let (user, host, port) = split_quick_address(protocol, &address)?;
     let name = if port == protocol.default_port() { host.clone() } else { format!("{host}:{port}") };
     let mut target = Resolved {
         name,
         protocol,
         host,
         port,
-        username: user.to_string(),
+        username: user,
         domain: String::new(),
         password: None,
         ssh_key_path: String::new(),
@@ -462,10 +486,21 @@ pub async fn quick_connect(
     if let Some(login) = login {
         login.apply(&mut target);
     }
-    launch(&app, &state, target)
+    let mut outcome = launch(&app, &state, target, None)?;
+    if let ConnectOutcome::Launched { tree } = &mut outcome {
+        *tree = state
+            .modify_recent(|d| {
+                d.note_quick_connect(protocol, &address, now());
+                Ok(())
+            })
+            .ok();
+    }
+    Ok(outcome)
 }
 
-fn launch(app: &AppHandle, state: &AppState, target: Resolved) -> Result<ConnectOutcome> {
+/// Open a session. `id` is the saved connection's, which places its window
+/// where that connection's window was left; quick connects have none.
+fn launch(app: &AppHandle, state: &AppState, target: Resolved, id: Option<Uuid>) -> Result<ConnectOutcome> {
     match target.protocol {
         Protocol::Rdp => {
             if rdp::needs_credentials(&target) {
@@ -474,14 +509,14 @@ fn launch(app: &AppHandle, state: &AppState, target: Resolved) -> Result<Connect
                     domain: target.domain,
                 });
             }
-            rdp::launch(app, &target)?;
+            rdp::launch(app, &target, id)?;
         }
         Protocol::Ssh => {
             let title = format!("{} — SSH", target.name);
             let session = state.ssh.prepare(target);
             let url = format!("index.html?view=ssh&session={session}");
-            // Built hidden, then sized to its screen before it appears. 960×600
-            // is only used if the screen can't be read.
+            // Built hidden, then placed before it appears. 960×600 is only used if
+            // there's no saved place and the screen can't be read.
             let built = WebviewWindowBuilder::new(app, format!("ssh-{session}"), WebviewUrl::App(url.into()))
                 .title(title)
                 .inner_size(960.0, 600.0)
@@ -489,8 +524,7 @@ fn launch(app: &AppHandle, state: &AppState, target: Resolved) -> Result<Connect
                 .visible(false)
                 .build();
             match built {
-                // The same size as an RDP window in Window mode: 80% of the screen.
-                Ok(window) => crate::show_sized(&window, 0.8),
+                Ok(window) => state.windows.show_ssh(&window, id),
                 Err(e) => {
                     state.ssh.close(&session);
                     return Err(e.into());

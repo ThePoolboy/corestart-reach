@@ -7,6 +7,7 @@ mod commands;
 mod demo;
 mod error;
 mod model;
+mod placement;
 mod rdp;
 mod ssh;
 mod update;
@@ -19,7 +20,7 @@ use tauri::{
 use commands::AppState;
 
 /// The screen a window is on, or the primary one.
-fn screen_of(window: &WebviewWindow) -> Option<Monitor> {
+pub(crate) fn screen_of(window: &WebviewWindow) -> Option<Monitor> {
     match window.current_monitor() {
         Ok(Some(m)) => Some(m),
         _ => window.primary_monitor().ok().flatten(),
@@ -147,11 +148,17 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing an SSH window ends its session.
-            if let WindowEvent::Destroyed = event {
-                if let Some(session) = window.label().strip_prefix("ssh-") {
-                    window.state::<AppState>().ssh().close(session);
+            let Some(session) = window.label().strip_prefix("ssh-") else { return };
+            let state = window.state::<AppState>();
+            match event {
+                // Remembered, so the connection's next window opens in the same place.
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => state.windows().window_changed(window),
+                // Closing an SSH window ends its session.
+                WindowEvent::Destroyed => {
+                    state.windows().window_closed(window.label());
+                    state.ssh().close(session);
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -174,6 +181,7 @@ fn main() {
             commands::delete_folder,
             commands::move_item,
             commands::remove_recent,
+            commands::clear_recent,
             commands::save_credential,
             commands::delete_credential,
             commands::connect,

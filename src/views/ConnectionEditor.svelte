@@ -59,7 +59,8 @@
     tree: Tree;
     /** null when creating a new connection */
     connection: Connection | null;
-    defaults: { protocol: Protocol; folderId: string | null };
+    /** For a new connection; host, port and username come from a quick connect. */
+    defaults: { protocol: Protocol; folderId: string | null; host?: string; port?: number | null; username?: string };
     ondirty: (dirty: boolean) => void;
     onsaved: (saved: Saved) => void;
     onconnect: (id: string) => void;
@@ -75,11 +76,11 @@
     return {
       name: c?.name ?? '',
       protocol: c?.protocol ?? defaults.protocol,
-      host: c?.host ?? '',
-      port: c?.port ? String(c.port) : '',
+      host: c?.host ?? defaults.host ?? '',
+      port: c ? (c.port ? String(c.port) : '') : defaults.port ? String(defaults.port) : '',
       folderId: c?.folderId ?? defaults.folderId ?? '',
       credentialId: c?.credentialId ?? '',
-      username: c?.username ?? '',
+      username: c?.username ?? defaults.username ?? '',
       domain: c?.domain ?? '',
       sshKeyPath: c?.sshKeyPath ?? '',
       rdpScreen: (c?.rdpScreen ?? 'window') as RdpScreen,

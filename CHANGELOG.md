@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Windows reopen where you left them.** A saved connection's SSH window opens at the same
+  place and size as last time, maximised if you left it maximised. On Windows, RDP windows do
+  the same: in **Window** mode the remote desktop opens at the size that filled the window,
+  and in **Fixed size** the window keeps its place (never maximised). If that place is no
+  longer on a screen, the window opens centred as before. On Linux with Wayland, SSH windows
+  keep their size and the desktop chooses where they go. Positions are kept in
+  `windows.json` beside the data file, not in backups. Quick connects open as before
+- **Quick connects in Recent.** Recent on Home now lists quick connects too (⚡), mixed in with
+  your connections, newest first, up to eight in all. Right-click one for **Save as
+  connection…**, which opens a new connection with its host, port and username filled in.
+  Only the address is remembered, never the login
+- **Quick connect** (Ctrl+K) suggests addresses you've used before as you type; pick one with
+  the arrow keys and Enter, or click it
+- **Clear Recent** in the ⋯ menu beside Recent empties the list
+
 ## 0.3.1 (2026-10-20)
 
 - **Recent connections** on Home: the last five connections you opened, newest first, with

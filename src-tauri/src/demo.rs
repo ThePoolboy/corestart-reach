@@ -175,6 +175,8 @@ fn fill(data: &mut VaultData) {
         let id = data.connections.iter().find(|c| c.name == name).unwrap().id;
         data.set_last_connected(id, Some(now - hours_ago as u64 * 3600)).unwrap();
     }
+    data.note_quick_connect(Protocol::Ssh, "admin@192.168.50.40", now - 5400);
+    data.note_quick_connect(Protocol::Rdp, "10.20.5.31", now - 4 * 3600 - 600);
 }
 
 #[test]
@@ -199,4 +201,5 @@ fn sample_data_is_valid() {
     assert_eq!(data.folders.len(), 5);
     assert_eq!(data.connections.len(), 14);
     assert_eq!(data.connections.iter().filter(|c| c.last_connected.is_some()).count(), 4);
+    assert_eq!(data.quick_connects.len(), 2);
 }
