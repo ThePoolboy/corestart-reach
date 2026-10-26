@@ -86,11 +86,19 @@ Get the packages from the latest green run under **Actions → Build → Artifac
       start screen. With unsaved edits it asks first. Home shows how many connections there are,
       or "No connections yet" before any are added, and its **Quick connect** and **New
       connection** buttons work.
-- [ ] Open a few connections: Home lists the last five under **Recent**, newest first, with their
-      folder. A single click only selects one; a double-click or Enter connects and moves it to
-      the top. Right-click → **Remove from Recent** takes it off. Quick connects and copies made
-      with **Duplicate** aren't listed. The list survives a restart, and importing a backup
-      brings back the backup's list.
+- [ ] Open a few connections and quick connects: Home lists the last eight under **Recent**,
+      newest first, connections with their folder and quick connects with ⚡ and "Quick connect,
+      RDP/SSH". A single click only selects one; a double-click or Enter connects and moves it
+      to the top (a quick connect asks for the login again). Right-click → **Remove from
+      Recent** takes it off. Copies made with **Duplicate** aren't listed. The list survives a
+      restart, and importing a backup brings back the backup's list.
+- [ ] Right-click a quick connect → **Save as connection…**: a new connection opens with its
+      host, port and (SSH `user@host`) username filled in.
+- [ ] ⋯ beside **Recent** → **Clear Recent** asks first, then empties the list; the
+      connections themselves stay.
+- [ ] Quick connect (Ctrl+K) lists earlier addresses under the Host box and narrows them as you
+      type. Arrow keys and Enter, or a click, connect with that address's protocol; a new
+      address still connects as typed.
 - [ ] Search (Ctrl+F) finds by name, host and folder; Enter connects to the first result.
 - [ ] Saved credentials: create one, use it on two connections, change its password once,
       and both connections use the new one. **Edit** next to the credential in a connection
@@ -114,9 +122,17 @@ Get the packages from the latest green run under **Actions → Build → Artifac
       maximising the window scales the picture; no scroll bars, and on a screen smaller than
       the size the window still fits. Windows: the picture is never stretched; a window
       smaller than the size gets scroll bars.
-- [ ] **Window** mode (Windows): maximise the window, disconnect, then connect again: it opens
-      as a normal window. Same after a session that used **Fullscreen**. (Known: the remote
-      desktop keeps the size it opened at when you resize the window.)
+- [ ] **Window** mode (Windows): move and resize the window, disconnect, then open the
+      connection again: it opens in the same place at the same size, with no scroll bars and
+      the remote desktop filling it. Maximise it, disconnect, connect again: it opens maximised
+      and filled. Another connection, a quick connect, or a session after one that used
+      **Fullscreen** opens as a normal window at about 80%. (Known: the remote desktop keeps
+      the size it opened at when you resize the window.)
+- [ ] **Fixed size** (Windows): move the window, reconnect: same place, never maximised.
+      Change the fixed size: it opens like a new window again.
+- [ ] Windows: leave an RDP window on a second screen, unplug that screen, reconnect: it opens
+      on the remaining screen. Also on a laptop at 125% or 150% scaling: same place, no
+      scroll bars.
 - [ ] Switch a connection from Fixed size back to Window: it opens at the window's size again
       (Windows: Reach resets mstsc's settings in `Documents\Default.rdp` each time).
 - [ ] Copy and paste text both ways between the remote desktop and your machine.
@@ -148,6 +164,10 @@ Get the packages from the latest green run under **Actions → Build → Artifac
 - [ ] `htop`, `vim` or `nano` draw correctly; Backspace, arrows and Ctrl+R (history search)
       work; non-English characters type correctly.
 - [ ] Resize the window: the remote side follows (`htop` redraws to fit).
+- [ ] Move and resize a saved connection's window, close it, open it again: same size, and on
+      Windows (and Linux on X11) the same place. Maximised stays maximised. On Wayland the
+      desktop chooses the place. Quick connects always open centred at 80%; so does a window
+      whose screen was unplugged.
 - [ ] Ctrl+Shift+C / Ctrl+Shift+V copy and paste.
 - [ ] `exit` closes the window. Rebooting the server instead leaves it open with
       "Connection lost. Press Enter to reconnect", and Enter reconnects afterwards.

@@ -31,7 +31,11 @@ under GPL-3.0.
 - **Backups**: export everything to one encrypted file and restore it on another computer,
   Windows or Linux.
 - **Quick connect** to any host without saving it (Ctrl+K).
-- **Recent connections** on Home: the last five you opened, a double-click away.
+- **Recent connections** on Home: the last eight connections and quick connects you opened,
+  a double-click away.
+- **Windows reopen where you left them**: each saved connection's SSH or RDP window opens
+  at the same place and size, maximised if you left it that way. On Linux with Wayland, SSH
+  windows keep their size, and the desktop decides where windows go.
 - **Saved credentials**: store a login once (e.g. a domain admin) and use it on many
   connections. Change the password in one place.
 - Folders with drag and drop, right-click menus, search, keyboard shortcuts you can change,
@@ -104,6 +108,7 @@ to GitHub). See [TESTING.md](TESTING.md).
 | Backup | The previous version is kept as `vault.json.bak` on every save |
 | Your backups | `.reachbackup` files you export, encrypted the same way with the master password (owner-only on Linux) |
 | Settings | Inside the encrypted data file (Settings → About shows where it is) |
+| Window positions | `windows.json` beside the data file: only connection IDs and window positions, so it isn't encrypted, and backups leave it out |
 | SSH host keys | `~/.ssh/known_hosts`, shared with OpenSSH |
 
 Passwords never reach the interface: it only knows whether one is saved. On Linux the

@@ -21,7 +21,13 @@ pub struct VaultData {
     pub credentials: Vec<Credential>,
     #[serde(default)]
     pub settings: Settings,
+    /// Hosts opened with Quick connect, newest first, for Recent on Home.
+    #[serde(default)]
+    pub quick_connects: Vec<QuickConnect>,
 }
+
+/// How many quick connects Recent remembers, and how many items it shows in all.
+pub const RECENT_LIMIT: usize = 8;
 
 /// App settings. Kept inside the encrypted vault so nobody can, say, turn
 /// auto-lock off by editing a file.
@@ -160,6 +166,19 @@ pub struct Connection {
     pub last_connected: Option<u64>,
 }
 
+/// A host opened with Quick connect, for Recent on Home. Never a password: opening
+/// it again asks for the login, like the first time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickConnect {
+    pub id: Uuid,
+    pub protocol: Protocol,
+    /// As it was typed: `server`, `10.0.0.5:3390`, `admin@web1`.
+    pub address: String,
+    /// When it was last opened, in seconds since 1970.
+    pub last_connected: u64,
+}
+
 /// A reusable username/password, e.g. a domain admin account shared by many servers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -244,6 +263,39 @@ impl From<&Credential> for CredentialView {
     }
 }
 
+/// A quick connect under Recent, with its address taken apart for "Save as
+/// connection…".
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickConnectView {
+    pub id: Uuid,
+    pub protocol: Protocol,
+    pub address: String,
+    pub last_connected: u64,
+    pub username: String,
+    pub host: String,
+    /// `None` for the protocol's usual port.
+    pub port: Option<u16>,
+}
+
+impl From<&QuickConnect> for QuickConnectView {
+    fn from(q: &QuickConnect) -> Self {
+        let (username, host, port) = match split_quick_address(q.protocol, &q.address) {
+            Ok((user, host, port)) => (user, host, Some(port).filter(|p| *p != q.protocol.default_port())),
+            Err(_) => (String::new(), q.address.clone(), None),
+        };
+        Self {
+            id: q.id,
+            protocol: q.protocol,
+            address: q.address.clone(),
+            last_connected: q.last_connected,
+            username,
+            host,
+            port,
+        }
+    }
+}
+
 /// The whole vault as the UI sees it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -252,6 +304,7 @@ pub struct Tree {
     pub connections: Vec<ConnectionView>,
     pub credentials: Vec<CredentialView>,
     pub settings: Settings,
+    pub quick_connects: Vec<QuickConnectView>,
 }
 
 impl From<&VaultData> for Tree {
@@ -261,6 +314,7 @@ impl From<&VaultData> for Tree {
             connections: d.connections.iter().map(Into::into).collect(),
             credentials: d.credentials.iter().map(Into::into).collect(),
             settings: d.settings.clone(),
+            quick_connects: d.quick_connects.iter().map(Into::into).collect(),
         }
     }
 }
@@ -491,6 +545,41 @@ impl VaultData {
         Ok(())
     }
 
+    /// Note a quick connect for Recent on Home. The same address again moves it to
+    /// the top; only the newest [`RECENT_LIMIT`] are kept.
+    pub fn note_quick_connect(&mut self, protocol: Protocol, address: &str, when: u64) {
+        let address = address.trim();
+        match self.quick_connects.iter_mut().find(|q| q.protocol == protocol && q.address == address) {
+            Some(q) => q.last_connected = when,
+            None => self.quick_connects.push(QuickConnect {
+                id: Uuid::new_v4(),
+                protocol,
+                address: address.to_string(),
+                last_connected: when,
+            }),
+        }
+        self.quick_connects.sort_by_key(|q| std::cmp::Reverse(q.last_connected));
+        self.quick_connects.truncate(RECENT_LIMIT);
+    }
+
+    /// Take a connection or quick connect off Recent on Home.
+    pub fn remove_recent(&mut self, id: Uuid) -> Result<()> {
+        let before = self.quick_connects.len();
+        self.quick_connects.retain(|q| q.id != id);
+        if self.quick_connects.len() == before {
+            self.set_last_connected(id, None)?;
+        }
+        Ok(())
+    }
+
+    /// Empty Recent on Home. The connections themselves stay.
+    pub fn clear_recent(&mut self) {
+        for c in &mut self.connections {
+            c.last_connected = None;
+        }
+        self.quick_connects.clear();
+    }
+
     /// Move a folder, with everything in it, into another folder (`None` = top level).
     pub fn move_folder(&mut self, id: Uuid, parent: Option<Uuid>) -> Result<()> {
         let name = self
@@ -618,6 +707,18 @@ pub fn parse_address(input: &str, default_port: u16) -> Result<(String, u16)> {
         Some((host, p)) => Ok((host.to_string(), port(p)?)),
         None => Ok((s.to_string(), default_port)),
     }
+}
+
+/// Take a quick connect address apart: `(username, host, port)`. `user@host` is
+/// SSH shorthand; for RDP an @ belongs to a UPN login, not the address.
+pub fn split_quick_address(protocol: Protocol, address: &str) -> Result<(String, String, u16)> {
+    let address = address.trim();
+    let (user, address) = match (protocol, address.rsplit_once('@')) {
+        (Protocol::Ssh, Some((user, host))) if !user.is_empty() => (user, host),
+        _ => ("", address),
+    };
+    let (host, port) = parse_address(address, protocol.default_port())?;
+    Ok((user.to_string(), host, port))
 }
 
 /// A connection ready to launch.
@@ -757,6 +858,56 @@ mod tests {
     }
 
     #[test]
+    fn recent_quick_connects() {
+        let mut d = VaultData::default();
+        d.note_quick_connect(Protocol::Rdp, " 10.0.0.5:3390 ", 100);
+        d.note_quick_connect(Protocol::Ssh, "admin@web1", 200);
+        // The same address again moves it to the top; another protocol is another item.
+        d.note_quick_connect(Protocol::Rdp, "10.0.0.5:3390", 300);
+        d.note_quick_connect(Protocol::Ssh, "10.0.0.5:3390", 250);
+        let list: Vec<_> = d.quick_connects.iter().map(|q| (q.protocol, q.address.as_str(), q.last_connected)).collect();
+        assert_eq!(
+            list,
+            [
+                (Protocol::Rdp, "10.0.0.5:3390", 300),
+                (Protocol::Ssh, "10.0.0.5:3390", 250),
+                (Protocol::Ssh, "admin@web1", 200)
+            ]
+        );
+
+        // Taken apart for "Save as connection…".
+        let tree = Tree::from(&d);
+        let view = |i: usize| {
+            let q = &tree.quick_connects[i];
+            (q.username.as_str(), q.host.as_str(), q.port)
+        };
+        assert_eq!(view(0), ("", "10.0.0.5", Some(3390)));
+        assert_eq!(view(2), ("admin", "web1", None));
+
+        // Only the newest are kept.
+        for i in 0..20 {
+            d.note_quick_connect(Protocol::Ssh, &format!("host{i}"), 1000 + i);
+        }
+        assert_eq!(d.quick_connects.len(), RECENT_LIMIT);
+        assert_eq!(d.quick_connects[0].address, "host19");
+
+        // Removing one, or clearing Recent, which also clears saved connections' times.
+        let first = d.quick_connects[0].id;
+        d.remove_recent(first).unwrap();
+        assert_eq!(d.quick_connects.len(), RECENT_LIMIT - 1);
+        let id = d.save_connection(input("srv1")).unwrap();
+        d.set_last_connected(id, Some(5)).unwrap();
+        d.clear_recent();
+        assert!(d.quick_connects.is_empty());
+        assert_eq!(d.connection(id).unwrap().last_connected, None);
+        assert!(d.remove_recent(Uuid::new_v4()).is_err(), "nothing with that id");
+
+        // Data files saved before quick connects were remembered.
+        let old: VaultData = serde_json::from_str(r#"{"folders":[],"connections":[]}"#).unwrap();
+        assert!(old.quick_connects.is_empty());
+    }
+
+    #[test]
     fn saved_credential_overrides_inline() {
         let mut d = VaultData::default();
         let cred = d
@@ -813,6 +964,12 @@ mod tests {
         for bad in ["", "two words", "server:0", "server:99999", "server:abc", ":22", "[fe80::1"] {
             assert!(parse_address(bad, 22).is_err(), "{bad:?} should be rejected");
         }
+
+        let split = |p, s: &str| split_quick_address(p, s).unwrap();
+        assert_eq!(split(Protocol::Ssh, "root@pve:2222"), ("root".into(), "pve".into(), 2222));
+        // For RDP an @ is part of a login, not the address.
+        assert!(split_quick_address(Protocol::Rdp, "admin@pc01 x").is_err());
+        assert_eq!(split(Protocol::Rdp, "pc01"), ("".into(), "pc01".into(), 3389));
     }
 
     #[test]

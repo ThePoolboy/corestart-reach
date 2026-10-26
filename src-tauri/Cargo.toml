@@ -38,7 +38,7 @@ glib = "0.18"
 # and the updater's zip 4 has extraction advisories (RUSTSEC-2026-0367..0369).
 [target."cfg(windows)".dependencies]
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
-windows = { version = "0.62.2", features = ["Win32_Security_Credentials", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62.2", features = ["Win32_Security_Credentials", "Win32_Foundation", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Argon2 is painfully slow unoptimised; keep unlocking fast in dev builds too.
 [profile.dev.package.argon2]

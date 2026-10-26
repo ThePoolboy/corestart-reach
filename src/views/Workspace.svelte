@@ -10,6 +10,7 @@
     type Folder,
     type Login,
     type Protocol,
+    type QuickConnect as QuickRecent,
     type Saved,
     type Tree,
   } from '../lib/api';
@@ -40,7 +41,7 @@
   type View =
     | { kind: 'home' }
     | { kind: 'connection'; id: string }
-    | { kind: 'new'; protocol: Protocol; folderId: string | null }
+    | { kind: 'new'; protocol: Protocol; folderId: string | null; from?: QuickRecent }
     | { kind: 'folder'; id: string }
     | { kind: 'credentials'; id: string | null }
     | { kind: 'settings' };
@@ -158,12 +159,21 @@
     return tree.folders.length ? `${connections} in ${count(tree.folders.length, 'folder')}` : connections;
   });
 
-  /** The last five connections you opened, newest first, for the Home screen. */
-  const recent = $derived(
-    tree.connections
-      .filter((c) => c.lastConnected)
-      .sort((a, b) => (b.lastConnected ?? 0) - (a.lastConnected ?? 0))
-      .slice(0, 5),
+  /** A saved connection or a quick connect under Recent. */
+  type RecentItem =
+    | { kind: 'saved'; id: string; when: number; c: Connection }
+    | { kind: 'quick'; id: string; when: number; q: QuickRecent };
+
+  /** The last eight connections and quick connects you opened, newest first, for Home. */
+  const recent = $derived<RecentItem[]>(
+    [
+      ...tree.connections
+        .filter((c) => c.lastConnected)
+        .map((c) => ({ kind: 'saved' as const, id: c.id, when: c.lastConnected ?? 0, c })),
+      ...tree.quickConnects.map((q) => ({ kind: 'quick' as const, id: q.id, when: q.lastConnected, q })),
+    ]
+      .sort((a, b) => b.when - a.when)
+      .slice(0, 8),
   );
 
   // ---- navigation -------------------------------------------------------
@@ -506,20 +516,34 @@
     };
   }
 
-  /** Right-click on a connection under Recent on Home. */
-  function recentMenu(e: MouseEvent, c: Connection) {
+  function openRecent(item: RecentItem) {
+    if (item.kind === 'saved') connect(item.id);
+    else quickConnect(item.q.protocol, item.q.address);
+  }
+
+  /** Right-click on a connection or quick connect under Recent on Home. */
+  function recentMenu(e: MouseEvent, item: RecentItem) {
     e.preventDefault();
+    const edit: MenuItem =
+      item.kind === 'saved'
+        ? { label: 'Edit', action: () => go({ kind: 'connection', id: item.id }) }
+        : { label: 'Save as connection…', icon: 'plus', action: () => saveQuick(item.q) };
     ctx = {
       x: e.clientX,
       y: e.clientY,
-      for: `recent:${c.id}`,
+      for: `recent:${item.id}`,
       items: [
-        { label: 'Connect', icon: 'play', action: () => connect(c.id) },
-        { label: 'Edit', action: () => go({ kind: 'connection', id: c.id }) },
+        { label: 'Connect', icon: 'play', action: () => openRecent(item) },
+        edit,
         'separator',
-        { label: 'Remove from Recent', icon: 'x', action: () => removeRecent(c.id) },
+        { label: 'Remove from Recent', icon: 'x', action: () => removeRecent(item.id) },
       ],
     };
+  }
+
+  /** A new connection, filled in from a quick connect. */
+  function saveQuick(q: QuickRecent) {
+    go({ kind: 'new', protocol: q.protocol, folderId: null, from: q });
   }
 
   async function removeRecent(id: string) {
@@ -528,6 +552,32 @@
     } catch (e) {
       toastError(e);
     }
+  }
+
+  /** The "⋯" beside Recent's heading. Pressing it again closes the menu. */
+  function toggleRecentMenu(e: MouseEvent) {
+    if (ctx?.for === 'recent-menu') {
+      ctx = null;
+      return;
+    }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    ctx = {
+      // Right-aligned under the button (the menu is 200px wide).
+      x: r.right - 200,
+      y: r.bottom + 4,
+      for: 'recent-menu',
+      items: [{ label: 'Clear Recent', icon: 'x', action: confirmClearRecent }],
+    };
+  }
+
+  function confirmClearRecent() {
+    dialog = {
+      kind: 'confirm',
+      title: 'Clear Recent?',
+      message: 'Your saved connections stay; only the Recent list is emptied.',
+      label: 'Clear',
+      run: async () => onchange(await api.clearRecent()),
+    };
   }
 
   /** Shift+F10 or the Menu key opens the menu for the selected row. */
@@ -721,7 +771,7 @@
   <main>
     <UpdateBanner onupdate={update} />
     <div class="view">
-      {#key `${view.kind}:${'id' in view ? view.id : ''}:${revision}`}
+      {#key `${view.kind}:${'id' in view ? view.id : view.kind === 'new' ? (view.from?.id ?? '') : ''}:${revision}`}
         {#if view.kind === 'connection' && selectedConnection}
           <ConnectionEditor
             {tree}
@@ -739,7 +789,13 @@
           <ConnectionEditor
             {tree}
             connection={null}
-            defaults={{ protocol: view.protocol, folderId: view.folderId }}
+            defaults={{
+              protocol: view.protocol,
+              folderId: view.folderId,
+              host: view.from?.host,
+              port: view.from?.port,
+              username: view.from?.username,
+            }}
             ondirty={(d) => (dirty = d)}
             onsaved={(s) => {
               reveal(s.tree.connections.find((c) => c.id === s.id)?.folderId ?? null);
@@ -795,31 +851,56 @@
             </div>
             {#if recent.length}
               <section class="recent" aria-labelledby="recent-title">
-                <h2 id="recent-title">Recent</h2>
+                <div class="recent-head">
+                  <h2 id="recent-title">Recent</h2>
+                  <!-- While the menu is open, pressing the button closes it rather than
+                       letting the menu's outside-click close it and the click reopen it. -->
+                  <button
+                    class="btn ghost icon"
+                    title="More actions"
+                    aria-label="More actions for Recent"
+                    aria-haspopup="menu"
+                    aria-expanded={ctx?.for === 'recent-menu'}
+                    onmousedown={(e) => ctx?.for === 'recent-menu' && e.stopPropagation()}
+                    onclick={toggleRecentMenu}
+                  >
+                    <Icon name="more" />
+                  </button>
+                </div>
                 <ul>
-                  {#each recent as c (c.id)}
-                    {@const path = folderPath(tree.folders, c.folderId)}
+                  {#each recent as item (item.id)}
+                    {@const protocol = item.kind === 'saved' ? item.c.protocol : item.q.protocol}
+                    {@const detail =
+                      item.kind === 'saved'
+                        ? folderPath(tree.folders, item.c.folderId)
+                        : `Quick connect, ${protocol.toUpperCase()}`}
                     <li>
                       <!-- Like the sidebar: double-click or Enter connects. A single
                            click only selects, so Home stays open for the second one. -->
                       <button
                         class="row"
-                        class:menu-on={ctx?.for === `recent:${c.id}`}
-                        title="{c.host} (double-click to connect)"
-                        ondblclick={() => connect(c.id)}
+                        class:menu-on={ctx?.for === `recent:${item.id}`}
+                        title="{item.kind === 'saved' ? item.c.host : item.q.address} (double-click to connect)"
+                        ondblclick={() => openRecent(item)}
                         onkeydown={(e) => {
                           if (e.key !== 'Enter') return;
                           e.preventDefault();
-                          connect(c.id);
+                          openRecent(item);
                         }}
-                        oncontextmenu={(e) => recentMenu(e, c)}
+                        oncontextmenu={(e) => recentMenu(e, item)}
                       >
-                        <span class="proto {c.protocol}" role="img" aria-label={c.protocol.toUpperCase()}>
-                          <Icon name={c.protocol === 'rdp' ? 'monitor' : 'terminal'} />
-                        </span>
+                        {#if item.kind === 'saved'}
+                          <span class="proto {protocol}" role="img" aria-label={protocol.toUpperCase()}>
+                            <Icon name={protocol === 'rdp' ? 'monitor' : 'terminal'} />
+                          </span>
+                        {:else}
+                          <span class="proto {protocol}" role="img" aria-label="Quick connect, {protocol.toUpperCase()}">
+                            <Icon name="bolt" />
+                          </span>
+                        {/if}
                         <span class="name">
-                          {c.name}
-                          {#if path}<small>{path}</small>{/if}
+                          {item.kind === 'saved' ? item.c.name : item.q.address}
+                          {#if detail}<small>{detail}</small>{/if}
                         </span>
                       </button>
                     </li>
@@ -866,7 +947,12 @@
     oncancel={() => (dialog = null)}
   />
 {:else if dialog?.kind === 'quick'}
-  <QuickConnect initial={dialog.initial} onsubmit={quickConnect} oncancel={() => (dialog = null)} />
+  <QuickConnect
+    initial={dialog.initial}
+    history={tree.quickConnects}
+    onsubmit={quickConnect}
+    oncancel={() => (dialog = null)}
+  />
 {:else if dialog?.kind === 'move'}
   {@const item = dialog.item}
   <MoveDialog
@@ -1118,8 +1204,19 @@
     margin-top: 24px;
     text-align: left;
   }
+  .recent-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 2px;
+  }
+  .recent-head .btn {
+    height: 26px;
+    width: 26px;
+    color: var(--text-faint);
+  }
   .recent h2 {
-    margin: 0 0 6px 10px;
+    margin: 0 0 0 10px;
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.06em;

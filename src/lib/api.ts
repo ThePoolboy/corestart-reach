@@ -36,6 +36,21 @@ export interface Connection {
   lastConnected: number | null;
 }
 
+/** A host opened with Quick connect, for Recent on Home. Never with a login. */
+export interface QuickConnect {
+  id: string;
+  protocol: Protocol;
+  /** As it was typed: `server`, `10.0.0.5:3390`, `admin@web1`. */
+  address: string;
+  /** In seconds since 1970. */
+  lastConnected: number;
+  /** The address taken apart, for "Save as connection…". */
+  username: string;
+  host: string;
+  /** null for the protocol's usual port. */
+  port: number | null;
+}
+
 export interface Credential {
   id: string;
   name: string;
@@ -58,6 +73,8 @@ export interface Tree {
   connections: Connection[];
   credentials: Credential[];
   settings: Settings;
+  /** Newest first. */
+  quickConnects: QuickConnect[];
 }
 
 export interface Saved {
@@ -109,7 +126,7 @@ export interface Login {
 }
 
 export type ConnectOutcome =
-  /** `tree` is set for a saved connection: it's now first under Recent. */
+  /** `tree` has the connection first under Recent (null if that couldn't be saved). */
   | { status: 'launched'; tree: Tree | null }
   | { status: 'needCredentials'; username: string; domain: string };
 
@@ -177,8 +194,9 @@ export const api = {
   /** Move a connection or folder into `folderId` (null = top level). */
   moveItem: (kind: 'connection' | 'folder', id: string, folderId: string | null) =>
     invoke<Tree>('move_item', { kind, id, folderId }),
-  /** Take a connection off Recent on Home. */
+  /** Take a connection or quick connect off Recent on Home. */
   removeRecent: (id: string) => invoke<Tree>('remove_recent', { id }),
+  clearRecent: () => invoke<Tree>('clear_recent'),
   saveCredential: (input: CredentialInput) => invoke<Saved>('save_credential', { input }),
   deleteCredential: (id: string) => invoke<Tree>('delete_credential', { id }),
 
