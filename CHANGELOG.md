@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Copy and paste in SSH windows works in the Flatpak.** On Wayland, Ctrl+Shift+C and
+  Ctrl+Shift+V did nothing; so did the donation address **Copy** buttons in Settings. If copy
+  or paste ever fails, the SSH window now says so at the bottom
+
 ## 0.3.2 (2026-10-25)
 
 - **Windows reopen where you left them.** A saved connection's SSH window opens at the same

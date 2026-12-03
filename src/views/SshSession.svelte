@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Channel } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { FitAddon } from '@xterm/addon-fit';
   import { Terminal } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { onMount } from 'svelte';
   import { api, errorText, type SshAnswer, type SshEvent } from '../lib/api';
+  import { copyText, pasteText } from '../lib/clipboard';
 
   // One SSH session in its own window. Login questions (host key, password,
   // 2FA) are asked inside the terminal, the same way OpenSSH does.
@@ -169,13 +169,25 @@
     }
   }
 
+  // Shown in place of the copy/paste keys for a few seconds when they fail.
+  let clipboardError = $state('');
+  let clipboardErrorTimer = 0;
+  function clipboardFailed(what: string) {
+    clipboardError = `Couldn't ${what} the clipboard`;
+    clearTimeout(clipboardErrorTimer);
+    clipboardErrorTimer = setTimeout(() => (clipboardError = ''), 4000);
+  }
+
   async function copy() {
     const text = term.getSelection();
-    if (text) await writeText(text).catch(() => {});
+    if (text) await copyText(text).catch(() => clipboardFailed('write to'));
   }
 
   async function paste() {
-    const text = await readText().catch(() => '');
+    const text = await pasteText().catch(() => {
+      clipboardFailed('read');
+      return '';
+    });
     if (text) term.paste(text);
   }
 
@@ -229,7 +241,11 @@
   <footer>
     <span class="dot {mode}"></span>
     <span class="status">{status}</span>
-    <span class="keys">Ctrl+Shift+C copy · Ctrl+Shift+V paste</span>
+    {#if clipboardError}
+      <span class="keys error">{clipboardError}</span>
+    {:else}
+      <span class="keys">Ctrl+Shift+C copy · Ctrl+Shift+V paste</span>
+    {/if}
   </footer>
 </div>
 
@@ -276,5 +292,8 @@
   }
   .keys {
     color: #72767d;
+  }
+  .keys.error {
+    color: var(--danger);
   }
 </style>

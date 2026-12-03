@@ -168,7 +168,8 @@ Get the packages from the latest green run under **Actions → Build → Artifac
       Windows (and Linux on X11) the same place. Maximised stays maximised. On Wayland the
       desktop chooses the place. Quick connects always open centred at 80%; so does a window
       whose screen was unplugged.
-- [ ] Ctrl+Shift+C / Ctrl+Shift+V copy and paste.
+- [ ] Ctrl+Shift+C / Ctrl+Shift+V copy and paste, both ways with other apps (on Linux, in the
+      Flatpak on Wayland too).
 - [ ] `exit` closes the window. Rebooting the server instead leaves it open with
       "Connection lost. Press Enter to reconnect", and Enter reconnects afterwards.
 
