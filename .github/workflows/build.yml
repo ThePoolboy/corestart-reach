@@ -156,12 +156,14 @@ jobs:
     name: Flatpak
     runs-on: ubuntu-24.04
     container:
-      # Pinned to the 2026-09-22 image: the 2026-11-29 one can't update its
-      # preinstalled runtimes ("Invalid cross-device link", then xvfb-run exits
-      # 139; flatpak/flatpak-github-actions#267). Back to plain :gnome-51 once a
-      # newer image builds again.
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
+      # The image's preinstalled runtimes live in its read-only layers, and since
+      # the November 2026 runners, updating them there fails with "Invalid
+      # cross-device link" (flatpak/flatpak-github-actions#267). A new volume
+      # starts as a copy of them on an ordinary disk, where updates work.
+      volumes:
+        - flatpak-system:/var/lib/flatpak
     steps:
       - uses: actions/checkout@v7
 
