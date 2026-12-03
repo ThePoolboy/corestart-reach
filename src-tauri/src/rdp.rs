@@ -109,7 +109,7 @@ fn with_options(file: Option<&[u8]>, options: &[(&str, Option<&str>)]) -> Option
     let file = file.unwrap_or(&[0xFF, 0xFE]);
     let utf16 = file.starts_with(&[0xFF, 0xFE]);
     let text = if utf16 {
-        let units: Vec<u16> = file[2..].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let units: Vec<u16> = file[2..].as_chunks::<2>().0.iter().map(|&b| u16::from_le_bytes(b)).collect();
         String::from_utf16_lossy(&units)
     } else {
         String::from_utf8_lossy(file.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(file)).into_owned()
@@ -408,10 +408,10 @@ mod linux {
             for line in BufReader::new(stderr).lines().map_while(|l| l.ok()) {
                 watch.line(&line);
             }
-            if let Ok(status) = child.wait() {
-                if let Some(message) = watch.problem(status.success()) {
-                    let _ = app.emit("rdp-exit", RdpExit { name, message });
-                }
+            if let Ok(status) = child.wait()
+                && let Some(message) = watch.problem(status.success())
+            {
+                let _ = app.emit("rdp-exit", RdpExit { name, message });
             }
         });
         Ok(())
@@ -697,11 +697,11 @@ mod windows_impl {
             let pid = child.id();
             let mut last = None;
             loop {
-                if let Some(p) = find_window(pid).and_then(|w| placement_of(w, screen, size)) {
-                    if last != Some(p) {
-                        app.state::<AppState>().windows().set(id, p);
-                        last = Some(p);
-                    }
+                if let Some(p) = find_window(pid).and_then(|w| placement_of(w, screen, size))
+                    && last != Some(p)
+                {
+                    app.state::<AppState>().windows().set(id, p);
+                    last = Some(p);
                 }
                 match child.try_wait() {
                     Ok(None) => std::thread::sleep(Duration::from_secs(1)),

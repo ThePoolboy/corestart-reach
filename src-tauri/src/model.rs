@@ -410,10 +410,10 @@ impl VaultData {
             input.rdp_size.validate()?;
         }
         self.check_folder(input.folder_id)?;
-        if let Some(cid) = input.credential_id {
-            if !self.credentials.iter().any(|c| c.id == cid) {
-                return Err(msg("That saved credential no longer exists."));
-            }
+        if let Some(cid) = input.credential_id
+            && !self.credentials.iter().any(|c| c.id == cid)
+        {
+            return Err(msg("That saved credential no longer exists."));
         }
         let name = match input.name.trim() {
             "" => host.clone(),

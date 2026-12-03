@@ -139,10 +139,10 @@ impl Sessions {
 
     /// The window was closed: drop the connection and forget the session.
     pub fn close(&self, id: &str) {
-        if let Some(entry) = self.lock().remove(id) {
-            if let Some(task) = entry.task {
-                task.abort();
-            }
+        if let Some(entry) = self.lock().remove(id)
+            && let Some(task) = entry.task
+        {
+            task.abort();
         }
     }
 }
@@ -492,10 +492,10 @@ async fn try_usual_keys(
             continue;
         }
         // Skip keys the agent already offered, without asking for a passphrase.
-        if let Ok(public) = PublicKey::read_openssh_file(path.with_extension("pub")) {
-            if offered.iter().any(|k| k.key_data() == public.key_data()) {
-                continue;
-            }
+        if let Ok(public) = PublicKey::read_openssh_file(path.with_extension("pub"))
+            && offered.iter().any(|k| k.key_data() == public.key_data())
+        {
+            continue;
         }
         let key = match keys::load_secret_key(&path, None) {
             Ok(k) => k,
