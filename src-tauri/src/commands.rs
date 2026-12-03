@@ -517,12 +517,16 @@ fn launch(app: &AppHandle, state: &AppState, target: Resolved, id: Option<Uuid>)
             let url = format!("index.html?view=ssh&session={session}");
             // Built hidden, then placed before it appears. 960×600 is only used if
             // there's no saved place and the screen can't be read.
-            let built = WebviewWindowBuilder::new(app, format!("ssh-{session}"), WebviewUrl::App(url.into()))
+            let builder = WebviewWindowBuilder::new(app, format!("ssh-{session}"), WebviewUrl::App(url.into()))
                 .title(title)
                 .inner_size(960.0, 600.0)
                 .min_inner_size(420.0, 260.0)
-                .visible(false)
-                .build();
+                .visible(false);
+            // Paste reads the webview's own clipboard on Linux: the clipboard plugin
+            // can't reach it from the Flatpak sandbox on Wayland (see src/lib/clipboard.ts).
+            #[cfg(target_os = "linux")]
+            let builder = builder.enable_clipboard_access();
+            let built = builder.build();
             match built {
                 Ok(window) => state.windows.show_ssh(&window, id),
                 Err(e) => {

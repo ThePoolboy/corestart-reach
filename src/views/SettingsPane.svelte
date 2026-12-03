@@ -1,7 +1,6 @@
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
   import { documentDir, join } from '@tauri-apps/api/path';
-  import { writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { open, save } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
   import bitcoinQr from '../../assets/donate/bitcoin.png';
@@ -16,6 +15,7 @@
     rememberedChoices,
     restoreRememberedChoices,
   } from '../lib/backup';
+  import { copyText } from '../lib/clipboard';
   import Icon from '../lib/Icon.svelte';
   import { SHORTCUTS, defaultKeys, keysFor, keysOf, problemWith, type ShortcutAction } from '../lib/shortcuts';
   import { setTheme, theme, type ThemeChoice } from '../lib/theme.svelte';
@@ -244,7 +244,7 @@
 
   async function copyAddress(name: string, address: string) {
     try {
-      await writeText(address);
+      await copyText(address);
       toast(`${name} address copied.`);
     } catch (err) {
       toast(errorText(err), 'error');
