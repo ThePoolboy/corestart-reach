@@ -96,6 +96,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.3" date="2026-12-02">
+      <description>
+        <p>Copy and paste in SSH windows works in the Flatpak.</p>
+        <ul>
+          <li>Ctrl+Shift+C and Ctrl+Shift+V copy and paste in SSH windows on Wayland, and the Copy buttons in Settings work again</li>
+          <li>If copy or paste fails, the SSH window says so</li>
+          <li>Security updates to the libraries Reach is built with</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-10-25">
       <description>
         <p>Windows reopen where you left them, and quick connects in Recent.</p>
