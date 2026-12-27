@@ -26,6 +26,7 @@
   other tabs don't join it or move into it. In full screen, a hint says how to leave
   (F11, or Ctrl+Alt+Enter), and touching the top edge of the screen drops down a bar to
   minimise, leave full screen or disconnect
+- Session windows have a dark title bar to match, also when Windows is in light mode
 - Reach no longer uses FreeRDP on Linux, and the Flatpak no longer includes it or asks
   for sound: RDP runs inside Reach. On Windows, right-click an RDP connection for **Open
   with Remote Desktop Connection** to open it in mstsc instead

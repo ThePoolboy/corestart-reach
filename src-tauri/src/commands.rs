@@ -618,6 +618,9 @@ fn new_window(app: &AppHandle, state: &AppState, tab: Tab, key: Option<Key>, sol
         .title(title)
         .inner_size(960.0, 600.0)
         .min_inner_size(420.0, 260.0)
+        // Sessions are always dark, so their title bar is too (Windows 11
+        // would draw a white one in light mode).
+        .theme(Some(tauri::Theme::Dark))
         .visible(false);
     // Paste reads the webview's own clipboard on Linux: the clipboard plugin
     // can't reach it from the Flatpak sandbox on Wayland (see src/lib/clipboard.ts).
