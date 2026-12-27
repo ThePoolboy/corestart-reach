@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "corestart-reach"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",

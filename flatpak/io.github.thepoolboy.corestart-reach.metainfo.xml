@@ -38,11 +38,11 @@
       <image>https://raw.githubusercontent.com/ThePoolboy/corestart-reach/main/screenshots/main.png</image>
     </screenshot>
     <screenshot>
-      <caption>SSH opens in its own terminal window</caption>
+      <caption>SSH in a terminal, in a tab or a window of its own</caption>
       <image>https://raw.githubusercontent.com/ThePoolboy/corestart-reach/main/screenshots/ssh.png</image>
     </screenshot>
     <screenshot>
-      <caption>RDP opens logged in, in its own window</caption>
+      <caption>RDP opens logged in, built into Reach</caption>
       <image>https://raw.githubusercontent.com/ThePoolboy/corestart-reach/main/screenshots/rdp.png</image>
     </screenshot>
     <screenshot>
@@ -96,6 +96,20 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.4.0" date="2026-12-26">
+      <description>
+        <p>RDP and SSH sessions open in tabs, and RDP is built into Reach.</p>
+        <ul>
+          <li>New sessions join your session window as tabs; Shift or Open in new window gives one its own window</li>
+          <li>Tabs can be reordered and moved between windows without disconnecting</li>
+          <li>RDP runs inside Reach: the remote desktop follows the window, keeps a fixed size, or fills the screen in a window of its own</li>
+          <li>Text copies both ways in RDP, and a dropped connection reconnects by itself</li>
+          <li>Reach asks before trusting a computer's certificate, and warns if it changes</li>
+          <li>The Flatpak no longer includes FreeRDP or asks for sound</li>
+          <li>Security updates to the libraries Reach is built with</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-02">
       <description>
         <p>Copy and paste in SSH windows works in the Flatpak.</p>
