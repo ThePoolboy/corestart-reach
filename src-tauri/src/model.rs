@@ -42,11 +42,14 @@ pub struct Settings {
     /// Keyboard shortcuts the user changed, by action: `"quickConnect": "Ctrl+J"`.
     /// The actions and their defaults live in the interface (lib/shortcuts.ts).
     pub shortcuts: BTreeMap<String, String>,
+    /// Open new sessions as tabs in the session window used last. Off: each gets a
+    /// window of its own. Only SSH sessions open in tabs so far.
+    pub session_tabs: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { auto_lock_minutes: 15, check_for_updates: true, shortcuts: BTreeMap::new() }
+        Self { auto_lock_minutes: 15, check_for_updates: true, shortcuts: BTreeMap::new(), session_tabs: true }
     }
 }
 

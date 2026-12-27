@@ -9,7 +9,11 @@ mod error;
 mod model;
 mod placement;
 mod rdp;
+#[cfg(not(windows))]
+mod rdp_clipboard;
+mod rdp_tab;
 mod ssh;
+mod tabs;
 mod update;
 mod vault;
 
@@ -41,7 +45,7 @@ fn share_of(area: PhysicalSize<u32>, share: f64) -> PhysicalSize<u32> {
 }
 
 /// Size a window that was built hidden to `share` of its screen, centre it and
-/// show it. SSH windows use 0.8, the size of an RDP window in Window mode.
+/// show it. Session windows use 0.8, the size of an RDP window in Window mode.
 pub fn show_sized(window: &WebviewWindow, share: f64) {
     if let Some(monitor) = screen_of(window) {
         let _ = window.set_size(share_of(usable_area(&monitor), share));
@@ -65,7 +69,7 @@ pub fn fit_to_screen(window: &WebviewWindow) {
     }
 }
 
-/// Bring the main window forward, or reopen it if it was closed while SSH
+/// Bring the main window forward, or reopen it if it was closed while session
 /// windows kept the app running.
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -148,15 +152,22 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            let Some(session) = window.label().strip_prefix("ssh-") else { return };
+            let label = window.label();
+            if !label.starts_with(tabs::PREFIX) {
+                return;
+            }
             let state = window.state::<AppState>();
             match event {
-                // Remembered, so the connection's next window opens in the same place.
+                // New tabs go to the session window used last.
+                WindowEvent::Focused(true) => state.tabs().used(label),
+                // Remembered, so the next window opens in the same place.
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => state.windows().window_changed(window),
-                // Closing an SSH window ends its session.
+                // Closing a session window ends the sessions in its tabs.
                 WindowEvent::Destroyed => {
-                    state.windows().window_closed(window.label());
-                    state.ssh().close(session);
+                    state.windows().window_closed(label);
+                    for tab in state.tabs().close_window(label) {
+                        state.end_session(&tab.session);
+                    }
                 }
                 _ => {}
             }
@@ -186,7 +197,21 @@ fn main() {
             commands::delete_credential,
             commands::connect,
             commands::quick_connect,
+            commands::tabs_list,
+            commands::tab_windows,
+            commands::tab_close,
+            commands::tab_reorder,
+            commands::tab_move,
             commands::ssh_start,
+            commands::ssh_attach,
+            commands::rdp_tab_start,
+            commands::rdp_tab_attach,
+            commands::rdp_tab_input,
+            commands::rdp_tab_resize,
+            commands::rdp_tab_fit,
+            commands::rdp_tab_screen,
+            commands::rdp_tab_trust,
+            commands::rdp_tab_clipboard,
             commands::ssh_write,
             commands::ssh_resize,
             commands::ssh_answer,
@@ -194,7 +219,7 @@ fn main() {
             update::update_supported,
             update::update_check,
             update::update_install,
-            update::ssh_window_count,
+            update::session_count,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Corestart Reach");

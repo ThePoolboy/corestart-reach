@@ -1,4 +1,4 @@
-# Flatpak build of Corestart Reach, with FreeRDP built in.
+# Flatpak build of Corestart Reach. RDP is built into Reach itself (IronRDP).
 #
 #   flatpak run org.flatpak.Builder --user --install --force-clean \
 #     build-flatpak flatpak/io.github.thepoolboy.corestart-reach.yml
@@ -18,10 +18,9 @@ command: corestart-reach
 finish-args:
   - --share=ipc
   - --share=network        # RDP and SSH connections
-  - --socket=wayland       # Reach's windows and the RDP window (FreeRDP's SDL3 client)
+  - --socket=wayland       # Reach's windows
   - --socket=fallback-x11  # the same on X11 desktops
-  - --device=dri           # GPU drawing for the interface and the RDP window
-  - --socket=pulseaudio    # sound from the remote desktop
+  - --device=dri           # GPU drawing for the interface
   - --socket=ssh-auth      # your ssh-agent
   - --filesystem=~/.ssh    # SSH keys and known_hosts, shared with OpenSSH
 
@@ -34,65 +33,6 @@ cleanup:
   - "*.la"
 
 modules:
-  # The RDP client. Only what Reach uses: the SDL3 client (native Wayland, X11
-  # fallback), clipboard, sound and auto-reconnect. No server parts, and no
-  # codecs the runtime can't provide.
-  - name: freerdp
-    buildsystem: cmake-ninja
-    builddir: true # FreeRDP refuses to build inside its source tree
-    config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DCMAKE_INSTALL_LIBDIR=lib
-      - -DUSE_VERSION_FROM_GIT_TAG=OFF
-      - -DWITH_CLIENT_SDL=ON
-      - -DWITH_CLIENT_SDL3=ON
-      - -DWITH_CLIENT_SDL2=OFF
-      - -DWITH_X11=OFF
-      - -DWITH_WAYLAND=OFF
-      - -DWITH_SERVER=OFF
-      - -DWITH_SHADOW=OFF
-      - -DWITH_PROXY=OFF
-      - -DWITH_PLATFORM_SERVER=OFF
-      - -DWITH_SAMPLE=OFF
-      - -DWITH_WINPR_TOOLS=OFF
-      - -DWITH_MANPAGES=OFF
-      - -DWITH_CCACHE=OFF
-      - -DWITH_VERBOSE_WINPR_ASSERT=OFF
-      # Sound through PulseAudio (PipeWire provides it on modern desktops).
-      - -DWITH_PULSE=ON
-      - -DWITH_ALSA=OFF
-      - -DWITH_OSS=OFF
-      # NTLM login needs RC4 and MD4, which OpenSSL 3 no longer provides by default.
-      - -DWITH_INTERNAL_RC4=ON
-      - -DWITH_INTERNAL_MD4=ON
-      - -DWITH_INTERNAL_MD5=ON
-      # Not available in the runtime, or not used by Reach.
-      - -DWITH_FFMPEG=OFF
-      - -DWITH_DSP_FFMPEG=OFF
-      - -DWITH_VIDEO_FFMPEG=OFF
-      - -DWITH_SWSCALE=OFF
-      - -DWITH_OPENH264=OFF
-      - -DWITH_CUPS=OFF
-      - -DWITH_PCSC=OFF
-      - -DWITH_SMARTCARD_PCSC=OFF
-      - -DWITH_PKCS11=OFF
-      - -DWITH_FUSE=OFF
-      - -DWITH_KRB5=OFF
-      - -DWITH_JSON_DISABLED=ON
-      - -DWITH_AAD=OFF
-      - -DWITH_URIPARSER=OFF
-      - -DWITH_SYSTEMD=OFF
-      - -DCHANNEL_URBDRC=OFF
-    sources:
-      - type: archive
-        url: https://github.com/FreeRDP/FreeRDP/releases/download/3.32.1/freerdp-3.32.1.tar.gz
-        sha256: 3021cf8848efbd0064664e187cb61e6101e4e74a4d8ffb495d9f7715e22d67de
-        x-checker-data:
-          type: json
-          url: https://api.github.com/repos/FreeRDP/FreeRDP/releases/latest
-          version-query: .tag_name
-          url-query: '"https://github.com/FreeRDP/FreeRDP/releases/download/" + $version + "/freerdp-" + $version + ".tar.gz"'
-
   - name: corestart-reach
     buildsystem: simple
     build-options:

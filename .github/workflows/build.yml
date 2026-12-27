@@ -121,8 +121,8 @@ jobs:
           for f in *.exe; do [[ "$f" == *" "* ]] && mv "$f" "${f// /-}"; done
           ls -l
 
-      # Code signing (SignPath) goes here, before the updater signature, so that
-      # signature covers the final file.
+      # Code signing (Authenticode), if Reach gets a certificate, goes here, before
+      # the updater signature, so that signature covers the final file.
 
       # Reach's updater only installs a setup.exe signed with the project's
       # updater key, bound to this version so an old release can't pose as new.

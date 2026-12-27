@@ -10,7 +10,7 @@ under GPL-3.0.
 
 <table>
   <tr>
-    <td><img src="screenshots/ssh.png" alt="An SSH session in its own terminal window"></td>
+    <td><img src="screenshots/ssh.png" alt="An SSH session in a terminal window"></td>
     <td><img src="screenshots/rdp.png" alt="An RDP session to a Windows server"></td>
   </tr>
   <tr>
@@ -21,11 +21,16 @@ under GPL-3.0.
 
 - **Everything encrypted**: every host, username, password and note is kept in one file that
   nothing can read without your master password.
-- **RDP** opens in your system's own client: `mstsc` on Windows, FreeRDP on Linux.
-  Saved passwords are passed along, so you're logged straight in. Use a window, a fixed
-  screen size, or full screen. On Linux the remote desktop follows the window as you resize
-  it; on Windows it keeps the size it opened at, for now.
-- **SSH** opens in its own terminal window. Logs in with a saved password, a key file,
+- **Tabs**: RDP and SSH sessions open as tabs. New sessions join the window you used last,
+  and tabs move between windows without disconnecting (or give each session its own
+  window: Shift, or Settings).
+- **RDP** is built in ([IronRDP](https://github.com/Devolutions/IronRDP)), so you're logged
+  straight in with the saved password. The remote desktop fits the tab and follows the
+  window as you resize it; or use a fixed screen size, or full screen. Text copies both
+  ways (files too on Windows), and a dropped connection reconnects by itself. Certificates
+  are shown to you the first time and remembered. On Windows you can still open a
+  connection in Remote Desktop Connection (`mstsc`).
+- **SSH** logs in with a saved password, a key file,
   your ssh-agent or your usual `~/.ssh` keys, or keyboard-interactive / 2FA prompts.
   Host keys are checked against `~/.ssh/known_hosts`, the same file OpenSSH uses.
 - **Backups**: export everything to one encrypted file and restore it on another computer,
@@ -33,9 +38,9 @@ under GPL-3.0.
 - **Quick connect** to any host without saving it (Ctrl+K).
 - **Recent connections** on Home: the last eight connections and quick connects you opened,
   a double-click away.
-- **Windows reopen where you left them**: each saved connection's SSH or RDP window opens
-  at the same place and size, maximised if you left it that way. On Linux with Wayland, SSH
-  windows keep their size, and the desktop decides where windows go.
+- **Windows reopen where you left them**: session windows open at the same place and size,
+  maximised if you left it that way. On Linux with Wayland, they keep their size, and the
+  desktop decides where windows go.
 - **Saved credentials**: store a login once (e.g. a domain admin) and use it on many
   connections. Change the password in one place.
 - Folders with drag and drop, right-click menus, search, keyboard shortcuts you can change,
@@ -43,12 +48,13 @@ under GPL-3.0.
 
 ## Status
 
-Early development (0.3), ready for testing. RDP and SSH each open in their own window.
-Planned: tabs and embedded RDP.
+Early development, ready for testing. RDP and SSH sessions open in tabs.
 
-Tested on Windows 11, Fedora 44 Workstation, Fedora 44 KDE Plasma Desktop, Ubuntu Desktop
-26.04 and Linux Mint 22.3 Cinnamon. The Flatpak should also run on other Linux
-distributions.
+Reach is used and tested day to day on Fedora KDE Plasma, Linux Mint Cinnamon and
+Windows 11. The Flatpak should run on other Linux distributions and desktops too, but they
+aren't tested regularly. If something doesn't work on yours, please
+[open an issue](https://github.com/ThePoolboy/corestart-reach/issues) and say which
+distribution and desktop you use, and whether it's Wayland or X11.
 
 Reach **locks itself after 15 minutes without use** (change it or turn it off in
 **Settings → Security**). Open RDP and SSH sessions keep running when it locks. The master
@@ -64,8 +70,8 @@ files aren't in the backup (only where they are), so copy them yourself.
 
 ## Install
 
-An **installer** for Windows and a **Flatpak** for every Linux distribution (FreeRDP
-included). Both keep themselves up to date.
+An **installer** for Windows and a **Flatpak** for every Linux distribution. Both keep
+themselves up to date, and need nothing else installed.
 
 | System | Install |
 | --- | --- |
@@ -73,7 +79,7 @@ included). Both keep themselves up to date.
 | Linux | Open **[thepoolboy.github.io/corestart-reach](https://thepoolboy.github.io/corestart-reach/)** and click **Install**, or run `flatpak install --user https://thepoolboy.github.io/corestart-reach/corestart-reach.flatpakref` |
 
 - **Windows** shows "Windows protected your PC" the first time, because Reach isn't
-  code-signed yet. Click **More info → Run anyway**. After that Reach updates itself (see
+  code-signed (see [Code signing](#code-signing)). Click **More info → Run anyway**. After that Reach updates itself (see
   [Updates](#updates)).
 - **Everyone on a Windows computer:** choose "Anyone who uses this computer" in the installer, or
   install silently from an admin command prompt with `Corestart-Reach_<version>_x64-setup.exe /S /AllUsers`.
@@ -110,11 +116,12 @@ to GitHub). See [TESTING.md](TESTING.md).
 | Settings | Inside the encrypted data file (Settings → About shows where it is) |
 | Window positions | `windows.json` beside the data file: only connection IDs and window positions, so it isn't encrypted, and backups leave it out |
 | SSH host keys | `~/.ssh/known_hosts`, shared with OpenSSH |
+| RDP certificates you trusted | `rdp_known_hosts.json` beside the data file: host names and certificate fingerprints |
 
-Passwords never reach the interface: it only knows whether one is saved. On Linux the
-RDP password goes to FreeRDP through a pipe (`/args-from:stdin`), so it never appears in
-the process list. On Windows it's stored as a session-only `TERMSRV/<host>` credential
-for mstsc (what `cmdkey` does), and Windows clears it when you sign out.
+Passwords never reach the interface: it only knows whether one is saved. RDP in a tab
+signs in from inside Reach. When you open a connection in Remote Desktop Connection on
+Windows instead, the password is stored as a session-only `TERMSRV/<host>` credential for
+mstsc (what `cmdkey` does), and Windows clears it when you sign out.
 
 **There is no password recovery.** If you forget the master password, your saved
 connections can't be opened.
@@ -151,7 +158,12 @@ Only one copy of Reach runs at a time; starting it again brings the open one for
 | Ctrl+S | Save the open connection |
 | ↑ ↓ ← → / Enter | Move through the tree / connect |
 | Shift+F10 or Menu key | Right-click menu for the selected item |
+| Shift+double-click or Shift+Enter | Open a session in a new window instead of a tab (or the other way round, see Settings → Sessions) |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste in an SSH window |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+Page Down / Up) |
+| Ctrl+Shift+Page Up / Down | Move the tab left / right |
+| Ctrl+Shift+W | Close the tab |
+| F11 or Ctrl+Alt+Enter | Full screen on / off in a session window (in full screen, the top edge of the screen also has a bar to leave it) |
 
 The first six are the defaults. Change them in **Settings → Keyboard shortcuts**: click one and
 press the new keys.
@@ -159,13 +171,13 @@ press the new keys.
 ## Building from source
 
 You need Rust (via [rustup](https://rustup.rs)), Node.js 20+ and WebKitGTK on Linux.
-Running from source on Linux uses your system's FreeRDP 3 for RDP.
+RDP needs nothing extra.
 
 ```bash
 # Fedora
-sudo dnf group install c-development && sudo dnf install nodejs webkit2gtk4.1-devel freerdp
+sudo dnf group install c-development && sudo dnf install nodejs webkit2gtk4.1-devel
 # Ubuntu / Debian
-sudo apt install build-essential nodejs npm libwebkit2gtk-4.1-dev freerdp3-x11
+sudo apt install build-essential nodejs npm libwebkit2gtk-4.1-dev
 ```
 
 Windows needs the "Desktop development with C++" workload from Visual Studio Build Tools.
@@ -199,18 +211,23 @@ GitHub ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
 
 ```
 src/                        interface (Svelte 5 + TypeScript)
-  main.ts                   picks the main window or an SSH window from the URL
+  main.ts                   picks the main window or a session window from the URL
   lib/api.ts                typed wrappers for every Rust command
   lib/desktop.ts            turns off web-page behaviour (browser menu, F5 reload)
   lib/shortcuts.ts          keyboard shortcuts and their defaults
   views/Workspace.svelte    sidebar tree, drag and drop, menus, panes
-  views/SshSession.svelte   terminal window (xterm.js)
+  views/SessionWindow.svelte  window of session tabs
+  views/SshTerminal.svelte  one SSH tab's terminal (xterm.js)
+  views/RdpView.svelte      one RDP tab's desktop (canvas, keyboard and mouse)
 src-tauri/                  Rust core (Tauri 2)
   src/vault.rs              the encrypted data file
   src/backup.rs             export and import of encrypted backups
   src/model.rs              connections, folders, credentials
-  src/rdp.rs                launch FreeRDP / mstsc
+  src/rdp.rs                launch mstsc ("Open with", Windows)
+  src/rdp_tab.rs            RDP sessions in tabs (IronRDP), certificates
+  src/rdp_clipboard.rs      RDP clipboard through the webview (Linux)
   src/ssh.rs                SSH sessions (russh)
+  src/tabs.rs               session windows and their tabs
   src/commands.rs           commands the interface calls
   src/update.rs             Windows self-update from GitHub Releases
 flatpak/                    Flatpak recipe, app menu entry and store listing
@@ -222,13 +239,12 @@ flatpak/                    Flatpak recipe, app menu entry and store listing
   `Error 71 (Protocol error) dispatching to Wayland display`. Reach turns it off at
   start-up (`WEBKIT_DISABLE_DMABUF_RENDERER=1`). Set the variable to `0` yourself to
   override.
+- **Keys your desktop keeps**: in an RDP tab, Alt+Tab, the Windows/Super key and other
+  shortcuts your desktop uses go to your own computer, not the remote one.
+- **No sound from RDP sessions** in Reach's own tabs and windows.
 - **Windows with Credential Guard** (on by default on some Windows 11 Enterprise and
-  Education machines) can refuse saved RDP credentials. mstsc then asks for the password
-  itself.
-- **FreeRDP 2 isn't supported** when running from source: Reach needs FreeRDP 3 to pass the
-  password privately. The Flatpak includes FreeRDP 3.
-- **RDP in the Flatpak** uses FreeRDP's SDL3 client, which runs natively on Wayland (X11 on
-  X11 desktops). Running from source uses your distribution's FreeRDP client instead.
+  Education machines) can refuse saved RDP credentials when you open a connection with
+  mstsc. mstsc then asks for the password itself.
 
 ## Support Reach
 
@@ -248,29 +264,31 @@ you time, you can help keep it going. Donations are optional and don't unlock an
 The same links are in Reach under **Settings → Support Reach**. Starring the repository,
 reporting bugs and telling others about Reach help too.
 
-## Code signing policy
+## Code signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+The Windows installer isn't code-signed, so Windows SmartScreen warns the first time you
+run it. Reach applied for free code signing from the
+[SignPath Foundation](https://signpath.org), but wasn't accepted: their program is for open
+source projects that are already widely used, and Reach isn't yet. It may apply again later.
 
-Only the Windows downloads on the [Releases](https://github.com/ThePoolboy/corestart-reach/releases)
-page are signed: the installer and the Reach program inside it. They are built by
-GitHub Actions from the tagged commit in this repository, and nothing built anywhere else
-is signed. Test builds from the Actions tab aren't signed.
+What you can rely on instead:
 
-| Role | Members |
-| --- | --- |
-| Committers and reviewers | [ThePoolboy](https://github.com/ThePoolboy) |
-| Approvers | [ThePoolboy](https://github.com/ThePoolboy) |
+- The installers on the [Releases](https://github.com/ThePoolboy/corestart-reach/releases)
+  page are built by GitHub Actions from the tagged commit in this repository, and each
+  build's log is public under **Actions**. Test builds from the Actions tab are built the
+  same way, from the branch they name.
+- Reach on Windows only installs an update that carries the project's updater signature,
+  tied to its version (see [Updates](#updates)).
+- The Flatpak repository is signed with the project's
+  [repository key](https://thepoolboy.github.io/corestart-reach/corestart-reach.gpg).
 
-Committers can change the source directly. Changes from anyone else are reviewed by a
-reviewer before they're merged. An approver checks and approves every signing request.
+## Privacy
 
-**Privacy:** This program will not transfer any information to other networked systems
-unless specifically requested by the user or the person installing or operating it. The
-only connections Reach makes are the RDP and SSH sessions you open; on Windows, the update
-check described under [Updates](#updates), which can be turned off in Settings; and the
-Support Reach links, which open in your browser only when you click them.
+Reach doesn't send any information to other systems unless you, or the person who
+installed or runs it, ask it to. The only connections Reach makes are the RDP and SSH
+sessions you open; on Windows, the update check described under [Updates](#updates),
+which can be turned off in Settings; and the Support Reach links, which open in your
+browser only when you click them.
 
 ## License
 

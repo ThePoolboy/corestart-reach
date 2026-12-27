@@ -208,6 +208,15 @@
     api.backupCancel().catch(() => {});
   }
 
+  // ---- sessions ----
+  async function setSessionTabs(on: boolean) {
+    try {
+      onchange(await api.saveSettings({ ...tree.settings, sessionTabs: on }));
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }
+
   // ---- updates ----
   async function setCheckForUpdates(on: boolean) {
     try {
@@ -314,6 +323,25 @@
             >
           {/each}
         </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Sessions</h2>
+      <div class="field">
+        <span id="tabs-label">Open SSH sessions</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="tabs-label">
+          {#each [true, false] as on (on)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={tree.settings.sessionTabs === on}
+              class:on={tree.settings.sessionTabs === on}
+              onclick={() => setSessionTabs(on)}>{on ? 'As tabs in one window' : 'Each in its own window'}</button
+            >
+          {/each}
+        </div>
+        <span class="hint">Hold Shift when you connect to get the other one.</span>
       </div>
     </section>
 
@@ -486,6 +514,15 @@
         {/each}
         <span>Copy / paste in SSH windows</span>
         <span class="keys fixed">Ctrl+Shift+C / V</span>
+        <span></span>
+        <span>Next / previous tab</span>
+        <span class="keys fixed">Ctrl+Tab / Ctrl+Shift+Tab</span>
+        <span></span>
+        <span>Move tab left / right</span>
+        <span class="keys fixed">Ctrl+Shift+PgUp / PgDn</span>
+        <span></span>
+        <span>Close tab</span>
+        <span class="keys fixed">Ctrl+Shift+W</span>
         <span></span>
       </div>
       <p class="hint" class:warn={keysError !== ''} aria-live="polite">

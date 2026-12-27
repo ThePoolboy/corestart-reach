@@ -5,7 +5,9 @@
 //! project's Flatpak repository instead.
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::State;
+
+use crate::commands::AppState;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,11 +21,11 @@ pub fn update_supported() -> bool {
     cfg!(windows)
 }
 
-/// SSH windows that installing an update would close. RDP sessions run in
-/// their own programs and keep going.
+/// Sessions in tabs that installing an update would end. RDP sessions opened
+/// in their own program keep going.
 #[tauri::command]
-pub fn ssh_window_count(app: AppHandle) -> usize {
-    app.webview_windows().keys().filter(|label| label.starts_with("ssh-")).count()
+pub fn session_count(state: State<'_, AppState>) -> usize {
+    state.tabs().count()
 }
 
 #[cfg(windows)]

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -16,14 +16,18 @@ use crate::model::{
     VaultData, split_quick_address,
 };
 use crate::backup::{self, UiState};
-use crate::placement;
+use crate::placement::{self, Key};
 use crate::ssh::{Sessions, SshAnswer, SshEvent};
+use crate::tabs::{self, Kind, Tab, WindowInfo};
+use crate::rdp_tab::{self, RdpEvent, RdpInput};
 use crate::{rdp, vault};
 
 pub struct AppState {
     vault_path: PathBuf,
     vault: Mutex<Option<vault::Unlocked>>,
     ssh: Sessions,
+    /// RDP sessions in tabs.
+    rdp: rdp_tab::Sessions,
     /// Last time you used the main window, for auto-lock. Wall-clock time, so
     /// time spent asleep or suspended counts as idle.
     last_activity: Mutex<SystemTime>,
@@ -31,6 +35,8 @@ pub struct AppState {
     backup: Mutex<Option<backup::Opened>>,
     /// Where each saved connection's session window was left.
     windows: placement::Store,
+    /// Open session windows and their tabs.
+    tabs: tabs::Registry,
 }
 
 impl AppState {
@@ -38,19 +44,27 @@ impl AppState {
         Self {
             vault: Mutex::new(None),
             ssh: Sessions::default(),
+            rdp: rdp_tab::Sessions::new(vault_path.with_file_name("rdp_known_hosts.json")),
             last_activity: Mutex::new(SystemTime::now()),
             backup: Mutex::new(None),
             windows: placement::Store::load(vault_path.with_file_name("windows.json")),
+            tabs: tabs::Registry::default(),
             vault_path,
         }
     }
 
-    pub fn ssh(&self) -> &Sessions {
-        &self.ssh
+    /// End a tab's session, whichever kind it is.
+    pub fn end_session(&self, session: &str) {
+        self.ssh.close(session);
+        self.rdp.close(session);
     }
 
     pub fn windows(&self) -> &placement::Store {
         &self.windows
+    }
+
+    pub fn tabs(&self) -> &tabs::Registry {
+        &self.tabs
     }
 
     /// Forget window positions of connections that are no longer there.
@@ -440,12 +454,13 @@ pub async fn connect(
     state: State<'_, AppState>,
     id: Uuid,
     login: Option<LoginOverride>,
+    open_in: Option<OpenIn>,
 ) -> Result<ConnectOutcome> {
     let mut target = state.read(|d| d.resolve(id))?;
     if let Some(login) = login {
         login.apply(&mut target);
     }
-    let mut outcome = launch(&app, &state, target, Some(id))?;
+    let mut outcome = launch(&app, &state, target, Some(id), open_in.unwrap_or_default())?;
     if let ConnectOutcome::Launched { tree } = &mut outcome {
         // The session is open either way; a failed save only leaves Recent as it was.
         *tree = state.modify_recent(|d| d.set_last_connected(id, Some(now()))).ok();
@@ -467,6 +482,7 @@ pub async fn quick_connect(
     protocol: Protocol,
     address: String,
     login: Option<LoginOverride>,
+    open_in: Option<OpenIn>,
 ) -> Result<ConnectOutcome> {
     let (user, host, port) = split_quick_address(protocol, &address)?;
     let name = if port == protocol.default_port() { host.clone() } else { format!("{host}:{port}") };
@@ -486,7 +502,7 @@ pub async fn quick_connect(
     if let Some(login) = login {
         login.apply(&mut target);
     }
-    let mut outcome = launch(&app, &state, target, None)?;
+    let mut outcome = launch(&app, &state, target, None, open_in.unwrap_or_default())?;
     if let ConnectOutcome::Launched { tree } = &mut outcome {
         *tree = state
             .modify_recent(|d| {
@@ -498,9 +514,35 @@ pub async fn quick_connect(
     Ok(outcome)
 }
 
+/// Where to open a session.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OpenIn {
+    /// As Settings says: a tab in the session window used last, or a window of
+    /// its own.
+    #[default]
+    Default,
+    /// A window of its own.
+    NewWindow,
+    /// A tab in the session window used last, whatever Settings says.
+    Tab,
+    /// A tab in this session window.
+    Window { label: String },
+    /// RDP in Remote Desktop Connection (mstsc) instead of a tab. Windows only;
+    /// on Linux it opens a tab.
+    External,
+}
+
 /// Open a session. `id` is the saved connection's, which places its window
 /// where that connection's window was left; quick connects have none.
-fn launch(app: &AppHandle, state: &AppState, target: Resolved, id: Option<Uuid>) -> Result<ConnectOutcome> {
+fn launch(
+    app: &AppHandle,
+    state: &AppState,
+    target: Resolved,
+    id: Option<Uuid>,
+    open_in: OpenIn,
+) -> Result<ConnectOutcome> {
+    let title = target.name.clone();
     match target.protocol {
         Protocol::Rdp => {
             if rdp::needs_credentials(&target) {
@@ -509,34 +551,167 @@ fn launch(app: &AppHandle, state: &AppState, target: Resolved, id: Option<Uuid>)
                     domain: target.domain,
                 });
             }
-            rdp::launch(app, &target, id)?;
+            // "Open with Remote Desktop Connection" is Windows only: on Linux RDP
+            // always opens in Reach.
+            #[cfg(windows)]
+            if matches!(open_in, OpenIn::External) {
+                rdp::launch(app, &target, id)?;
+                return Ok(ConnectOutcome::Launched { tree: None });
+            }
+            // Full screen keeps a window to itself: it would cover every other tab.
+            let own = target.rdp_screen == RdpScreen::Fullscreen;
+            let session = state.rdp.prepare(target);
+            let tab = Tab { session: session.clone(), title, kind: Kind::Rdp };
+            if let Err(e) = open_tab(app, state, tab, id, open_in, own) {
+                state.rdp.close(&session);
+                return Err(e);
+            }
         }
         Protocol::Ssh => {
-            let title = format!("{} — SSH", target.name);
             let session = state.ssh.prepare(target);
-            let url = format!("index.html?view=ssh&session={session}");
-            // Built hidden, then placed before it appears. 960×600 is only used if
-            // there's no saved place and the screen can't be read.
-            let builder = WebviewWindowBuilder::new(app, format!("ssh-{session}"), WebviewUrl::App(url.into()))
-                .title(title)
-                .inner_size(960.0, 600.0)
-                .min_inner_size(420.0, 260.0)
-                .visible(false);
-            // Paste reads the webview's own clipboard on Linux: the clipboard plugin
-            // can't reach it from the Flatpak sandbox on Wayland (see src/lib/clipboard.ts).
-            #[cfg(target_os = "linux")]
-            let builder = builder.enable_clipboard_access();
-            let built = builder.build();
-            match built {
-                Ok(window) => state.windows.show_ssh(&window, id),
-                Err(e) => {
-                    state.ssh.close(&session);
-                    return Err(e.into());
-                }
+            let tab = Tab { session: session.clone(), title, kind: Kind::Ssh };
+            if let Err(e) = open_tab(app, state, tab, id, open_in, false) {
+                state.ssh.close(&session);
+                return Err(e);
             }
         }
     }
     Ok(ConnectOutcome::Launched { tree: None })
+}
+
+/// Put a new session's tab where `open_in` and Settings say.
+/// Open a session as a tab, or in a window of its own: `own` (full-screen RDP)
+/// always gets a window that takes no other tabs.
+fn open_tab(app: &AppHandle, state: &AppState, tab: Tab, id: Option<Uuid>, open_in: OpenIn, own: bool) -> Result<()> {
+    if own {
+        // No saved place: it fills the screen, and shouldn't become the tab windows' size.
+        return new_window(app, state, tab, None, true, true);
+    }
+    let tabs_on = state.read(|d| Ok(d.settings.session_tabs)).unwrap_or(true);
+    // A window asked for on its own (Shift, "Open in new window", or tabs off
+    // in Settings) has no tab strip until a second tab joins it.
+    let solo = matches!(open_in, OpenIn::NewWindow) || (matches!(open_in, OpenIn::Default) && !tabs_on);
+    let window = match open_in {
+        OpenIn::Default if tabs_on => state.tabs.last(),
+        OpenIn::Default | OpenIn::NewWindow | OpenIn::External => None,
+        OpenIn::Tab => state.tabs.last(),
+        OpenIn::Window { label } => Some(label),
+    };
+    match window.filter(|label| state.tabs.takes_tabs(label) && app.get_webview_window(label).is_some()) {
+        Some(label) => add_tab(app, state, &label, tab),
+        // Tabs off: the window keeps the place of the connection it was
+        // opened for, as before tabs.
+        None => new_window(app, state, tab, if tabs_on { Some(Key::Tabs) } else { id.map(Key::Connection) }, solo, false),
+    }
+}
+
+/// Open a session window with one tab. Built hidden, then placed before it
+/// appears; 960×600 is only used if there's no saved place and the screen can't
+/// be read. A `solo` window shows no tab strip while it has one tab; others
+/// always show it, so a session doesn't change size when a second tab joins.
+fn new_window(app: &AppHandle, state: &AppState, tab: Tab, key: Option<Key>, solo: bool, own: bool) -> Result<()> {
+    let label = format!("{}{}", tabs::PREFIX, Uuid::new_v4().simple());
+    let title = window_title(&tab);
+    // Known before the window loads, so its interface finds the tab.
+    state.tabs.open_window(&label, vec![tab], own);
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(if solo { "index.html?view=tabs&solo=1" } else { "index.html?view=tabs" }.into()))
+        .title(title)
+        .inner_size(960.0, 600.0)
+        .min_inner_size(420.0, 260.0)
+        // Sessions are always dark, so their title bar is too (Windows 11
+        // would draw a white one in light mode).
+        .theme(Some(tauri::Theme::Dark))
+        .visible(false);
+    // Paste reads the webview's own clipboard on Linux: the clipboard plugin
+    // can't reach it from the Flatpak sandbox on Wayland (see src/lib/clipboard.ts).
+    #[cfg(target_os = "linux")]
+    let builder = builder.enable_clipboard_access();
+    match builder.build() {
+        Ok(window) => {
+            state.windows.show_session(&window, key);
+            Ok(())
+        }
+        Err(e) => {
+            state.tabs.close_window(&label);
+            Err(e.into())
+        }
+    }
+}
+
+/// A session window's title while `tab` is showing. The interface keeps it up
+/// to date as you switch tabs.
+fn window_title(tab: &Tab) -> String {
+    let kind = match tab.kind {
+        Kind::Ssh => "SSH",
+        Kind::Rdp => "RDP",
+    };
+    format!("{} — {kind}", tab.title)
+}
+
+/// Add a tab to a session window that's open, and bring that window forward.
+fn add_tab(app: &AppHandle, state: &AppState, label: &str, tab: Tab) -> Result<()> {
+    let window = app.get_webview_window(label).ok_or_else(|| msg("That window was closed."))?;
+    if !state.tabs.add(label, tab.clone()) {
+        return Err(msg("That window was closed."));
+    }
+    app.emit_to(label, tabs::TAB_ADDED, &tab)?;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// A session window's tabs, asked for when it loads.
+#[tauri::command]
+pub fn tabs_list(window: WebviewWindow, state: State<'_, AppState>) -> Vec<Tab> {
+    state.tabs.tabs(window.label())
+}
+
+/// Open session windows, for the "Open in" and "Move to" menus.
+#[tauri::command]
+pub fn tab_windows(state: State<'_, AppState>) -> Vec<WindowInfo> {
+    state.tabs.list()
+}
+
+/// Close a tab of this window, ending its session.
+#[tauri::command]
+pub fn tab_close(window: WebviewWindow, state: State<'_, AppState>, session: String) {
+    if state.tabs.remove(window.label(), &session).is_some() {
+        state.end_session(&session);
+    }
+}
+
+/// The tabs of this window were dragged into a new order.
+#[tauri::command]
+pub fn tab_reorder(window: WebviewWindow, state: State<'_, AppState>, sessions: Vec<String>) {
+    state.tabs.reorder(window.label(), &sessions);
+}
+
+/// Move a tab of this window to another session window, or to a new one, with
+/// `handoff`: what the tab was showing. The session keeps running. On failure
+/// the tab stays where it was, and must take its session back with `ssh_attach`.
+#[tauri::command]
+pub fn tab_move(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    session: String,
+    to: OpenIn,
+    handoff: serde_json::Value,
+) -> Result<()> {
+    let from = window.label();
+    let tab = state.tabs.remove(from, &session).ok_or_else(|| msg("That tab is already closed."))?;
+    let detached = if state.rdp.has(&session) { state.rdp.detach(&session) } else { state.ssh.detach(&session, handoff) };
+    let moved = detached.and_then(|()| match to {
+        OpenIn::Window { label } if label != from && state.tabs.takes_tabs(&label) && app.get_webview_window(&label).is_some() => {
+            add_tab(&app, &state, &label, tab.clone())
+        }
+        _ => new_window(&app, &state, tab.clone(), Some(Key::Tabs), false, false),
+    });
+    if moved.is_err() {
+        state.tabs.add(from, tab);
+    }
+    moved
 }
 
 #[tauri::command]
@@ -549,6 +724,78 @@ pub async fn ssh_start(
     events: Channel<SshEvent>,
 ) -> Result<()> {
     state.ssh.start(&session, cols, rows, output, events)
+}
+
+/// Take over a session that a tab in another window let go of. Returns what that
+/// tab was showing, or `None` if the session is new (then call `ssh_start`).
+#[tauri::command]
+pub async fn ssh_attach(
+    state: State<'_, AppState>,
+    session: String,
+    output: Channel<InvokeResponseBody>,
+    events: Channel<SshEvent>,
+) -> Result<Option<serde_json::Value>> {
+    state.ssh.attach(&session, output, events)
+}
+
+/// Connect an RDP tab with a desktop of `width`×`height` pixels.
+#[tauri::command]
+pub fn rdp_tab_start(
+    state: State<'_, AppState>,
+    session: String,
+    width: u16,
+    height: u16,
+    scale: u32,
+    frames: Channel<InvokeResponseBody>,
+    events: Channel<RdpEvent>,
+) -> Result<()> {
+    state.rdp.start(&session, width, height, scale, frames, events)
+}
+
+/// Take over an RDP session a tab in another window let go of.
+/// False if the session is new (then call `rdp_tab_start`).
+#[tauri::command]
+pub fn rdp_tab_attach(
+    state: State<'_, AppState>,
+    session: String,
+    frames: Channel<InvokeResponseBody>,
+    events: Channel<RdpEvent>,
+) -> Result<bool> {
+    state.rdp.attach(&session, frames, events)
+}
+
+/// How an RDP tab shows its desktop: fitted, a fixed size scaled to fit, or full screen.
+#[tauri::command]
+pub fn rdp_tab_screen(state: State<'_, AppState>, session: String) -> Result<crate::model::RdpScreen> {
+    state.rdp.screen(&session)
+}
+
+/// Your answer to an RDP tab's certificate question.
+#[tauri::command]
+pub fn rdp_tab_trust(state: State<'_, AppState>, session: String, accept: bool) {
+    state.rdp.trust(&session, accept);
+}
+
+/// This computer's clipboard text, for an RDP tab to offer the remote (Linux).
+#[tauri::command]
+pub fn rdp_tab_clipboard(state: State<'_, AppState>, session: String, text: String) {
+    state.rdp.clipboard(&session, text);
+}
+
+#[tauri::command]
+pub fn rdp_tab_input(state: State<'_, AppState>, session: String, input: Vec<RdpInput>) {
+    state.rdp.input(&session, input);
+}
+
+#[tauri::command]
+pub fn rdp_tab_resize(state: State<'_, AppState>, session: String, width: u16, height: u16, scale: u32) {
+    state.rdp.resize(&session, width, height, scale);
+}
+
+/// A fixed-size RDP session joined a window with other tabs: fit it to the tab.
+#[tauri::command]
+pub fn rdp_tab_fit(state: State<'_, AppState>, session: String) {
+    state.rdp.fit_tab(&session);
 }
 
 #[tauri::command]

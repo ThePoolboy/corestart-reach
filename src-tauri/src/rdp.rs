@@ -1,53 +1,16 @@
-//! Launch RDP sessions in the platform's own client.
-//!
-//! - Linux: FreeRDP. All arguments, including the password, are written to its stdin
-//!   (`/args-from:stdin`) so they never show up in the process list.
-//! - Windows: mstsc. The password is stored as a session-only `TERMSRV/<host>`
-//!   credential (what `cmdkey` does) and mstsc is started with `/v:host`. No .rdp
-//!   file: Windows 11 warns about every unsigned .rdp file that gets opened.
+//! "Open with Remote Desktop Connection" on Windows: launch mstsc. The password
+//! is stored as a session-only `TERMSRV/<host>` credential (what `cmdkey` does)
+//! and mstsc is started with `/v:host`. No .rdp file: Windows 11 warns about
+//! every unsigned .rdp file that gets opened. RDP in Reach's own tabs is
+//! `rdp_tab`; on Linux that's the only way.
 
-use serde::Serialize;
-
-use crate::error::Result;
-use crate::model::{RdpScreen, RdpSize, Resolved};
+use crate::model::{RdpScreen, Resolved};
 use crate::placement::{Area, Placement, on_screen};
 
-/// Sent to the main window when an RDP client exits with an error.
-#[cfg_attr(windows, allow(dead_code))]
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RdpExit {
-    pub name: String,
-    pub message: String,
-}
-
-/// Can we launch without asking for anything? Both clients get the login up
-/// front: FreeRDP has nowhere to prompt, and mstsc started with `/v` reads it
-/// from the stored credential.
+/// Can we connect without asking for anything? Tabs sign in with the saved
+/// login, and mstsc started with `/v` reads it from the stored credential.
 pub fn needs_credentials(c: &Resolved) -> bool {
     c.username.is_empty() || c.password.is_none()
-}
-
-/// `host:port`, with IPv6 addresses bracketed.
-fn address(c: &Resolved) -> String {
-    if c.host.contains(':') && !c.host.starts_with('[') {
-        format!("[{}]:{}", c.host, c.port)
-    } else {
-        format!("{}:{}", c.host, c.port)
-    }
-}
-
-/// `size`, shrunk to fit in 80% of `screen` without changing its shape.
-#[cfg_attr(windows, allow(dead_code))]
-fn fit(size: RdpSize, screen: (u32, u32)) -> (u32, u32) {
-    let (w, h) = (u64::from(size.width), u64::from(size.height));
-    let (max_w, max_h) = (u64::from(screen.0) * 8 / 10, u64::from(screen.1) * 8 / 10);
-    if w <= max_w && h <= max_h {
-        return (size.width, size.height);
-    }
-    // Scale by whichever side is tighter: w/max_w or h/max_h.
-    let (w, h) = if w * max_h >= h * max_w { (max_w, h * max_w / w) } else { (w * max_h / h, max_h) };
-    (w as u32, h as u32)
 }
 
 /// The mstsc settings, kept in `Default.rdp`, for a screen mode: either the remote
@@ -152,17 +115,7 @@ fn with_options(file: Option<&[u8]>, options: &[(&str, Option<&str>)]) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fixed_sizes_fit_the_screen() {
-        let size = |width, height| RdpSize { width, height };
-        // Fits in 80% of the screen: unchanged.
-        assert_eq!(fit(size(1280, 720), (1920, 1080)), (1280, 720));
-        // Too wide or too tall: shrunk to 80%, keeping its shape.
-        assert_eq!(fit(size(1920, 1080), (1920, 1080)), (1536, 864));
-        assert_eq!(fit(size(1920, 1080), (1366, 768)), (1091, 614));
-        assert_eq!(fit(size(1024, 768), (2560, 900)), (960, 720));
-    }
+    use crate::model::RdpSize;
 
     #[test]
     fn default_rdp_gets_the_screen_mode() {
@@ -261,265 +214,8 @@ mod tests {
     }
 }
 
-#[cfg(not(windows))]
-pub use linux::launch;
 #[cfg(windows)]
 pub use windows_impl::launch;
-
-#[cfg(not(windows))]
-mod linux {
-    use std::io::{BufRead, BufReader, Write};
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
-
-    use tauri::{AppHandle, Emitter};
-    use uuid::Uuid;
-
-    use super::{RdpExit, RdpScreen, Result, Resolved, address, fit};
-    use crate::error::msg;
-
-    /// FreeRDP binary names, best first. Distros name them differently; the
-    /// Flatpak ships only the SDL3 client (native Wayland).
-    const CLIENTS: &[&str] = &[
-        "xfreerdp3",
-        "xfreerdp",
-        "sdl3-freerdp",
-        "sdl-freerdp3",
-        "sdl-freerdp",
-        "wlfreerdp3",
-        "wlfreerdp",
-    ];
-
-    /// What to do about a missing FreeRDP. The Flatpak ships its own, so there
-    /// it means a broken build; from source it's the distro package.
-    fn install_hint() -> &'static str {
-        if std::env::var_os("FLATPAK_ID").is_some() {
-            "FreeRDP should be included in the Flatpak. Please report this as a bug."
-        } else {
-            "Fedora: sudo dnf install freerdp\nUbuntu / Debian: sudo apt install freerdp3-x11"
-        }
-    }
-
-    /// The first FreeRDP 3 client on PATH. FreeRDP 2 can't be used: it has no
-    /// `/args-from`, so the password would have to go on the command line.
-    fn find_client() -> Result<PathBuf> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut too_old = None;
-        for name in CLIENTS {
-            let Some(exe) = std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file())
-            else {
-                continue;
-            };
-            match major_version(&exe) {
-                Some(major) if major < 3 => {
-                    too_old.get_or_insert((exe, major));
-                }
-                // 3 or newer, or a version we couldn't read: use it.
-                _ => return Ok(exe),
-            }
-        }
-        Err(match too_old {
-            Some((exe, major)) => msg(format!(
-                "Corestart Reach needs FreeRDP 3, but {} is FreeRDP {major}.\n{}",
-                exe.display(),
-                install_hint()
-            )),
-            None => msg(format!("FreeRDP isn't installed.\n{}", install_hint())),
-        })
-    }
-
-    /// Major version from "This is FreeRDP version 3.31.1 (n/a)".
-    fn major_version(exe: &Path) -> Option<u32> {
-        let out = Command::new(exe).arg("--version").stdin(Stdio::null()).output().ok()?;
-        parse_major(&String::from_utf8_lossy(&out.stdout))
-    }
-
-    fn parse_major(text: &str) -> Option<u32> {
-        text.split("version ").nth(1)?.split('.').next()?.trim().parse().ok()
-    }
-
-    /// `screen` is the primary monitor in pixels, if known.
-    fn arguments(c: &Resolved, screen: Option<(u32, u32)>) -> Vec<String> {
-        let mut args = vec![
-            format!("/v:{}", address(c)),
-            format!("/t:{}", c.name),
-            // Trust the certificate the first time, refuse if it later changes.
-            "/cert:tofu".into(),
-            "+clipboard".into(),
-            "+auto-reconnect".into(),
-        ];
-        if !c.username.is_empty() {
-            args.push(format!("/u:{}", c.username));
-        }
-        if let Some(domain) = c.separate_domain() {
-            args.push(format!("/d:{domain}"));
-        }
-        if let Some(p) = &c.password {
-            args.push(format!("/p:{p}"));
-        }
-        match c.rdp_screen {
-            RdpScreen::Fullscreen => args.push("/f".into()),
-            RdpScreen::Window => {
-                // 80% of the screen, whatever its size; then follows the window.
-                args.push("/size:80%".into());
-                args.push("+dynamic-resolution".into());
-            }
-            RdpScreen::Fixed => {
-                // A window that fits the screen, showing the fixed-size desktop scaled.
-                let size = c.rdp_size;
-                let (w, h) = screen.map_or((size.width, size.height), |s| fit(size, s));
-                args.push(format!("/size:{w}x{h}"));
-                args.push(format!("/smart-sizing:{}x{}", size.width, size.height));
-            }
-        }
-        args
-    }
-
-    /// FreeRDP doesn't say where its window is, so it isn't remembered (`_id`).
-    pub fn launch(app: &AppHandle, c: &Resolved, _id: Option<Uuid>) -> Result<()> {
-        let exe = find_client()?;
-        let screen = app.primary_monitor().ok().flatten().map(|m| (m.size().width, m.size().height));
-        let args = arguments(c, screen);
-        if args.iter().any(|a| a.contains('\n')) {
-            return Err(msg("Connection settings can't contain line breaks."));
-        }
-
-        let mut child = Command::new(&exe)
-            .arg("/args-from:stdin")
-            // FreeRDP's SDL client: show Reach's icon and group with its windows.
-            .env("SDL_APP_ID", "io.github.thepoolboy.corestart-reach")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| msg(format!("Couldn't start {}: {e}", exe.display())))?;
-
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        stdin.write_all(args.join("\n").as_bytes())?;
-        stdin.write_all(b"\n")?;
-        drop(stdin);
-
-        // Watch the client so a failed login is reported instead of vanishing silently.
-        let stderr = child.stderr.take().expect("stderr is piped");
-        let app = app.clone();
-        let name = c.name.clone();
-        std::thread::spawn(move || {
-            let mut watch = ExitWatch::default();
-            for line in BufReader::new(stderr).lines().map_while(|l| l.ok()) {
-                watch.line(&line);
-            }
-            if let Ok(status) = child.wait()
-                && let Some(message) = watch.problem(status.success())
-            {
-                let _ = app.emit("rdp-exit", RdpExit { name, message });
-            }
-        });
-        Ok(())
-    }
-
-    /// Session endings the user chose: signing out of Windows, or Disconnect in
-    /// the Start menu. FreeRDP logs them as errors and exits non-zero anyway.
-    const USER_ENDED: &[&str] = &["ERRINFO_LOGOFF_BY_USER", "ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER"];
-
-    /// Reads FreeRDP's log to decide whether its exit is worth reporting.
-    #[derive(Default)]
-    struct ExitWatch {
-        user_ended: bool,
-        last_error: Option<String>,
-    }
-
-    impl ExitWatch {
-        fn line(&mut self, line: &str) {
-            if USER_ENDED.iter().any(|m| line.contains(m)) {
-                self.user_ended = true;
-            }
-            if line.contains("[ERROR]") {
-                // "[time] [pid:tid] [ERROR][tag] - [function]: message" -> message
-                let text = line.rsplit_once("]: ").map_or(line, |(_, m)| m).trim();
-                // "ERRINFO_IDLE_TIMEOUT (0x00000003):The idle session limit…" -> the sentence
-                let text = match text.split_once("):") {
-                    Some((code, sentence)) if code.starts_with("ERRINFO_") => sentence.trim(),
-                    _ => text,
-                };
-                self.last_error = Some(text.to_string());
-            }
-        }
-
-        /// The message to show, or `None` if the session ended normally.
-        fn problem(self, success: bool) -> Option<String> {
-            if success || self.user_ended { None } else { self.last_error }
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use crate::model::{Protocol, RdpSize};
-
-        #[test]
-        fn password_only_goes_through_stdin_args() {
-            let c = Resolved {
-                name: "Web 1".into(),
-                protocol: Protocol::Rdp,
-                host: "fe80::1".into(),
-                port: 3389,
-                username: "admin".into(),
-                domain: "CORP".into(),
-                password: Some("p@ss word".into()),
-                ssh_key_path: String::new(),
-                ssh_key_passphrase: None,
-                rdp_screen: RdpScreen::Window,
-                rdp_size: RdpSize::default(),
-            };
-            let args = arguments(&c, None);
-            assert!(args.contains(&"/v:[fe80::1]:3389".to_string()));
-            assert!(args.contains(&"/p:p@ss word".to_string()));
-            assert!(args.contains(&"/d:CORP".to_string()));
-
-            // A username that already names its domain wins over the Domain field.
-            let c = Resolved { username: "CORP\\admin".into(), domain: "OTHER".into(), ..c };
-            let args = arguments(&c, None);
-            assert!(args.contains(&"/u:CORP\\admin".to_string()));
-            assert!(!args.iter().any(|a| a.starts_with("/d:")));
-
-            // Window: follows the window. Fixed: scaled into a window that fits the screen.
-            assert!(args.contains(&"+dynamic-resolution".to_string()));
-            let c = Resolved { rdp_screen: RdpScreen::Fixed, rdp_size: RdpSize { width: 1920, height: 1080 }, ..c };
-            let args = arguments(&c, Some((1366, 768)));
-            assert!(args.ends_with(&["/size:1091x614".to_string(), "/smart-sizing:1920x1080".to_string()]));
-            assert!(!args.contains(&"+dynamic-resolution".to_string()));
-        }
-
-        #[test]
-        fn reads_freerdp_version() {
-            assert_eq!(parse_major("This is FreeRDP version 3.31.1 (n/a)\n"), Some(3));
-            assert_eq!(parse_major("This is FreeRDP version 2.11.7 (2.11.7)"), Some(2));
-            assert_eq!(parse_major("something else"), None);
-        }
-
-        #[test]
-        fn signing_out_is_not_an_error() {
-            let mut w = ExitWatch::default();
-            w.line("[08:40:01:123] [4242:4243] [ERROR][com.freerdp.core] - [rdp_print_errinfo]: ERRINFO_LOGOFF_BY_USER (0x0000000C):The disconnection was initiated by the user logging off their session on the server.");
-            assert_eq!(w.problem(false), None);
-        }
-
-        #[test]
-        fn real_failures_are_reported_readably() {
-            let mut w = ExitWatch::default();
-            w.line("[08:40:01:123] [4242:4243] [ERROR][com.freerdp.core] - [rdp_print_errinfo]: ERRINFO_IDLE_TIMEOUT (0x00000003):The idle session limit timer on the server has elapsed.");
-            assert_eq!(
-                w.problem(false).as_deref(),
-                Some("The idle session limit timer on the server has elapsed.")
-            );
-
-            let mut w = ExitWatch::default();
-            w.line("[08:40:01:123] [4242:4243] [ERROR][com.freerdp.core.transport] - [transport_connect]: ERRCONNECT_LOGON_FAILURE [0x00020014]");
-            assert_eq!(w.problem(false).as_deref(), Some("ERRCONNECT_LOGON_FAILURE [0x00020014]"));
-            assert_eq!(ExitWatch::default().problem(true), None);
-        }
-    }
-}
 
 #[cfg(windows)]
 mod windows_impl {
@@ -545,9 +241,9 @@ mod windows_impl {
     };
     use windows::core::{BOOL, PWSTR};
 
-    use super::{RdpScreen, Result, Resolved, address, mstsc_options, mstsc_placement, winposstr, with_options};
+    use super::{RdpScreen, Resolved, mstsc_options, mstsc_placement, winposstr, with_options};
     use crate::commands::AppState;
-    use crate::error::msg;
+    use crate::error::{Result, msg};
     use crate::model::RdpSize;
     use crate::placement::{Area, Mstsc, Placement};
 
@@ -555,6 +251,15 @@ mod windows_impl {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// `host:port`, with IPv6 addresses bracketed.
+    fn address(c: &Resolved) -> String {
+        if c.host.contains(':') && !c.host.starts_with('[') {
+            format!("[{}]:{}", c.host, c.port)
+        } else {
+            format!("{}:{}", c.host, c.port)
+        }
     }
 
     /// Same as `cmdkey /generic:TERMSRV/<host> /user:<user> /pass:<password>`,

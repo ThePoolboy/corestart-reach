@@ -66,6 +66,8 @@ export interface Settings {
   checkForUpdates: boolean;
   /** Keyboard shortcuts the user changed, by action (see lib/shortcuts.ts). */
   shortcuts: Record<string, string>;
+  /** New SSH sessions open as tabs in the session window used last. */
+  sessionTabs: boolean;
 }
 
 export interface Tree {
@@ -138,6 +140,59 @@ export type SshEvent =
   | { type: 'closed'; message: string; exited: boolean }
   | { type: 'failed'; message: string };
 
+/** Where to open a session. */
+export type OpenIn =
+  /** As Settings says. */
+  | { kind: 'default' }
+  | { kind: 'newWindow' }
+  /** A tab in the session window used last. */
+  | { kind: 'tab' }
+  /** A tab in this session window. */
+  | { kind: 'window'; label: string }
+  /** RDP in Remote Desktop Connection (mstsc), Windows only. */
+  | { kind: 'external' };
+
+/** A tab of a session window. */
+export interface Tab {
+  session: string;
+  title: string;
+  kind: 'ssh' | 'rdp';
+}
+
+/** What an RDP tab hears about its session. */
+export type RdpEvent =
+  | { type: 'status'; message: string }
+  | { type: 'connected' }
+  | { type: 'reconnecting'; message: string }
+  | { type: 'pointer'; visible: boolean }
+  | { type: 'certificate'; host: string; fingerprint: string; changed: boolean }
+  | { type: 'clipboard'; text: string }
+  | { type: 'closed'; message: string }
+  | { type: 'failed'; message: string };
+
+/** Keyboard and mouse for an RDP tab, in desktop pixels. */
+export type RdpInput =
+  | { type: 'key'; code: number; down: boolean }
+  | { type: 'move'; x: number; y: number }
+  | { type: 'button'; button: number; down: boolean }
+  | { type: 'wheel'; vertical: boolean; amount: number }
+  | { type: 'locks'; caps: boolean; num: boolean; scroll: boolean }
+  | { type: 'releaseAll' };
+
+/** An open session window. */
+export interface SessionWindow {
+  label: string;
+  /** Its tabs' titles, in order. */
+  titles: string[];
+}
+
+/** A session window's name in menus: "web1, db2 +3". */
+export function windowName(w: SessionWindow): string {
+  const [a, b, ...rest] = w.titles;
+  const shown = b ? `${a}, ${b}` : (a ?? 'Empty window');
+  return rest.length ? `${shown} +${rest.length}` : shown;
+}
+
 export type SshAnswer =
   | { type: 'hostKey'; accept: boolean }
   | { type: 'prompt'; value: string | null };
@@ -200,9 +255,19 @@ export const api = {
   saveCredential: (input: CredentialInput) => invoke<Saved>('save_credential', { input }),
   deleteCredential: (id: string) => invoke<Tree>('delete_credential', { id }),
 
-  connect: (id: string, login?: Login) => invoke<ConnectOutcome>('connect', { id, login: login ?? null }),
-  quickConnect: (protocol: Protocol, address: string, login?: Login) =>
-    invoke<ConnectOutcome>('quick_connect', { protocol, address, login: login ?? null }),
+  connect: (id: string, login?: Login, openIn?: OpenIn) =>
+    invoke<ConnectOutcome>('connect', { id, login: login ?? null, openIn: openIn ?? null }),
+  quickConnect: (protocol: Protocol, address: string, login?: Login, openIn?: OpenIn) =>
+    invoke<ConnectOutcome>('quick_connect', { protocol, address, login: login ?? null, openIn: openIn ?? null }),
+
+  /** This session window's tabs. */
+  tabsList: () => invoke<Tab[]>('tabs_list'),
+  tabWindows: () => invoke<SessionWindow[]>('tab_windows'),
+  /** Close a tab of this window, ending its session. */
+  tabClose: (session: string) => invoke<void>('tab_close', { session }),
+  tabReorder: (sessions: string[]) => invoke<void>('tab_reorder', { sessions }),
+  /** Move a tab of this window; `handoff` is what it shows, for the tab that takes it. */
+  tabMove: (session: string, to: OpenIn, handoff: unknown) => invoke<void>('tab_move', { session, to, handoff }),
 
   sshStart: (
     session: string,
@@ -211,11 +276,36 @@ export const api = {
     output: Channel<ArrayBuffer | number[]>,
     events: Channel<SshEvent>,
   ) => invoke<void>('ssh_start', { session, cols, rows, output, events }),
+  /** Take a session another window's tab let go of: returns its handoff, or null for a new session. */
+  sshAttach: (session: string, output: Channel<ArrayBuffer | number[]>, events: Channel<SshEvent>) =>
+    invoke<unknown>('ssh_attach', { session, output, events }),
   sshWrite: (session: string, data: string) => invoke<void>('ssh_write', { session, data }),
   sshResize: (session: string, cols: number, rows: number) =>
     invoke<void>('ssh_resize', { session, cols, rows }),
   sshAnswer: (session: string, answer: SshAnswer) =>
     invoke<void>('ssh_answer', { session, answer }),
+
+  // RDP in tabs.
+  /** Whether a connection can open in the system's own RDP client. */
+  rdpTabScreen: (session: string) => invoke<RdpScreen>('rdp_tab_screen', { session }),
+  rdpTabTrust: (session: string, accept: boolean) => invoke<void>('rdp_tab_trust', { session, accept }),
+  rdpTabClipboard: (session: string, text: string) => invoke<void>('rdp_tab_clipboard', { session, text }),
+  rdpTabStart: (
+    session: string,
+    width: number,
+    height: number,
+    scale: number,
+    frames: Channel<ArrayBuffer | number[]>,
+    events: Channel<RdpEvent>,
+  ) => invoke<void>('rdp_tab_start', { session, width, height, scale, frames, events }),
+  /** Take an RDP session another window's tab let go of; false for a new session. */
+  rdpTabAttach: (session: string, frames: Channel<ArrayBuffer | number[]>, events: Channel<RdpEvent>) =>
+    invoke<boolean>('rdp_tab_attach', { session, frames, events }),
+  rdpTabInput: (session: string, input: RdpInput[]) => invoke<void>('rdp_tab_input', { session, input }),
+  rdpTabResize: (session: string, width: number, height: number, scale: number) =>
+    invoke<void>('rdp_tab_resize', { session, width, height, scale }),
+  /** A fixed-size session joined a window with other tabs: fit it to the tab from now on. */
+  rdpTabFit: (session: string) => invoke<void>('rdp_tab_fit', { session }),
 
   /** Open one of Reach's web pages in the browser. */
   openLink: (link: 'source' | 'sponsors' | 'kofi' | 'releases') => invoke<void>('open_link', { link }),
@@ -226,7 +316,8 @@ export const api = {
   updateCheck: () => invoke<UpdateInfo | null>('update_check'),
   /** Downloads and starts the installer; on success Reach exits and restarts. */
   updateInstall: () => invoke<void>('update_install'),
-  sshWindowCount: () => invoke<number>('ssh_window_count'),
+  /** Sessions in tabs, which installing an update ends. */
+  sessionCount: () => invoke<number>('session_count'),
 };
 
 /** Errors from Rust arrive as plain strings. */

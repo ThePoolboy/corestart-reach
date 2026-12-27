@@ -19,9 +19,9 @@
     </p>
     <ul>
       <li>Everything is encrypted with your master password (Argon2id and XChaCha20-Poly1305)</li>
-      <li>RDP opens logged in, with clipboard and sound; FreeRDP is included</li>
-      <li>RDP in a window the remote desktop follows, at a fixed screen size, or full screen</li>
-      <li>SSH opens in its own terminal, with passwords, key files, ssh-agent or 2FA prompts</li>
+      <li>RDP and SSH sessions open as tabs, or each in its own window</li>
+      <li>RDP opens logged in, with clipboard; the remote desktop follows the window, or keeps a fixed size, or fills the screen</li>
+      <li>SSH with passwords, key files, ssh-agent or 2FA prompts</li>
       <li>Saved credentials shared by many connections, so a password changes in one place</li>
       <li>Encrypted backups you can restore on another computer</li>
       <li>Quick connect to any host without saving it</li>

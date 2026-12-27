@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+- **Sessions open as tabs, RDP and SSH alike.** A new session joins the session window you
+  used last, as a tab, instead of opening a window of its own. Hold **Shift** as you
+  double-click (or press Enter) to open it in a new window instead, or right-click a
+  connection for **Open in new window**, or **Open in** one of your other session windows
+  when you have several. Prefer a window for each session? Choose **Settings → Sessions →
+  Each in its own window**; Shift then opens a tab
+- **RDP is now built in**, on Windows and Linux alike, so it can live in a tab. The remote
+  desktop fits the tab and follows it as you resize the window, on Windows too. **Fixed
+  size** keeps the desktop at its size, and the window fits it. The first session in a
+  window decides its size: a session that joins later fits the window, even if its
+  connection has a fixed size, so there are no bars or scaling. **Full screen** opens in a
+  window of its own (**F11** turns full screen on and off in any session window). Text copies both
+  ways; on Windows, files too. A dropped connection reconnects by itself
+- The first time you connect to a computer, Reach shows its certificate's fingerprint and
+  asks whether to trust it, and remembers your answer. If the certificate changes later,
+  you're warned before connecting
+- A session opened in a window of its own (Shift, **Open in new window**, or tabs off in
+  Settings) shows no tab strip: it looks like a plain RDP or SSH window. The strip appears
+  if a tab is moved into it. Tab windows always show the strip, so a session keeps its
+  size when more tabs join
+- A full-screen RDP connection always opens in a window of its own, never as a tab, and
+  other tabs don't join it or move into it. In full screen, a hint says how to leave
+  (F11, or Ctrl+Alt+Enter), and touching the top edge of the screen drops down a bar to
+  minimise, leave full screen or disconnect
+- Session windows have a dark title bar to match, also when Windows is in light mode
+- Reach no longer uses FreeRDP on Linux, and the Flatpak no longer includes it or asks
+  for sound: RDP runs inside Reach. On Windows, right-click an RDP connection for **Open
+  with Remote Desktop Connection** to open it in mstsc instead
+- **Tabs move between windows** without disconnecting: right-click a tab for **Move to new
+  window** or **Move to** another session window. Drag tabs to put them in another order
+- Tab keys: **Ctrl+Tab** / **Ctrl+Shift+Tab** (or Ctrl+Page Down / Up) switch tabs,
+  **Ctrl+Shift+Page Up / Down** move the tab, **Ctrl+Shift+W** closes it. A middle-click
+  also closes a tab
+- Closing a session window with more than one tab asks first, since it ends every session
+  in it. Logging out of a shell (`exit`) closes just its tab
+- Windows of tabs reopen where the last one was left. With **Each in its own window**, a
+  saved connection's window opens where it was left, as before
+- Installing an update says how many open sessions restarting will end
+
 ## 0.3.3 (2026-12-02)
 
 - **Copy and paste in SSH windows works in the Flatpak.** On Wayland, Ctrl+Shift+C and
