@@ -1,19 +1,19 @@
 # Flatpak
 
-Corestart Reach ships on Linux only as a Flatpak, with FreeRDP built in.
+Corestart Reach ships on Linux only as a Flatpak. RDP is built into Reach (IronRDP), so
+the Flatpak needs no separate RDP client.
 
 | File | What it is |
 | --- | --- |
-| `io.github.thepoolboy.corestart-reach.yml` | Build recipe: FreeRDP 3 (SDL3 client), then Reach |
+| `io.github.thepoolboy.corestart-reach.yml` | Build recipe |
 | `cargo-sources.json`, `node-sources.json` | Every Rust crate and npm package, so the build runs offline |
 | `io.github.thepoolboy.corestart-reach.desktop` | App menu entry |
 | `io.github.thepoolboy.corestart-reach.metainfo.xml` | Store listing for Flathub, GNOME Software and KDE Discover |
 | `corestart-reach.gpg` | Public key of the update repository (see [Update repository](#update-repository)) |
 | `site/index.html` | Install page of the update repository |
 
-The recipe uses the GNOME 51 runtime. FreeRDP is built with only its **SDL3 client**: it
-runs natively on Wayland and falls back to X11 on X11 desktops, so RDP windows are sharp on
-scaled displays.
+The recipe uses the GNOME 51 runtime. Reach runs natively on Wayland and falls back to X11
+on X11 desktops.
 
 ## Build and run locally
 
@@ -78,11 +78,6 @@ the desktop's file-chooser portal.
 
 Reach's data file lives inside the sandbox, at
 `~/.var/app/io.github.thepoolboy.corestart-reach/data/io.github.thepoolboy.corestart-reach/vault.json`.
-
-## Updating FreeRDP
-
-Change the URL and `sha256` of the `freerdp` module. FreeRDP publishes the checksum next to
-each release (`freerdp-<version>.tar.gz.sha256`).
 
 ## Update repository
 

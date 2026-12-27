@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
@@ -9,10 +8,12 @@
     type Credential,
     type Folder,
     type Login,
+    type OpenIn,
     type Protocol,
     type QuickConnect as QuickRecent,
     type Saved,
     type Tree,
+    windowName,
   } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { keysFor, pressed } from '../lib/shortcuts';
@@ -112,15 +113,6 @@
     view.kind === 'folder' ? view.id : (selectedConnection?.folderId ?? null),
   );
 
-  onMount(() => {
-    const unlisten = listen<{ name: string; message: string }>('rdp-exit', (e) => {
-      toast(`${e.payload.name}: ${e.payload.message}`, 'error');
-    });
-    return () => {
-      unlisten.then((f) => f());
-    };
-  });
-
   // Look for a new version now and then (at most every 12 hours) while unlocked.
   onMount(() => {
     const check = () => {
@@ -131,11 +123,11 @@
     return () => clearInterval(timer);
   });
 
-  /** Installing restarts Reach, which closes SSH windows and drops unsaved edits. */
+  /** Installing restarts Reach, which ends sessions in tabs and drops unsaved edits. */
   async function update() {
-    const ssh = await api.sshWindowCount().catch(() => 0);
+    const open = await api.sessionCount().catch(() => 0);
     const losses = [
-      ssh ? `close ${ssh === 1 ? 'the open SSH window' : `${ssh} open SSH windows`}` : '',
+      open ? `end ${open === 1 ? 'the open session' : `${open} open sessions`}` : '',
       dirty ? 'discard your unsaved changes' : '',
     ].filter(Boolean);
     const start = () => installUpdate().catch(toastError);
@@ -241,14 +233,46 @@
     }
   }
 
-  function connect(id: string) {
+  function connect(id: string, openIn?: OpenIn) {
     const c = tree.connections.find((x) => x.id === id);
-    if (c) launch(c.name, c.protocol, (login) => api.connect(id, login));
+    if (c) launch(c.name, c.protocol, (login) => api.connect(id, login, openIn));
   }
 
-  function quickConnect(protocol: Protocol, address: string) {
+  function quickConnect(protocol: Protocol, address: string, openIn?: OpenIn) {
     dialog = null;
-    launch(address, protocol, (login) => api.quickConnect(protocol, address, login));
+    launch(address, protocol, (login) => api.quickConnect(protocol, address, login, openIn));
+  }
+
+  /** Shift with a double-click or Enter opens an SSH session the other way from
+   *  Settings: in a window of its own instead of a tab, or the other way round. */
+  function openWay(e: MouseEvent | KeyboardEvent): OpenIn | undefined {
+    if (!e.shiftKey) return undefined;
+    return tree.settings.sessionTabs ? { kind: 'newWindow' } : { kind: 'tab' };
+  }
+
+  /** RDP can also open in Remote Desktop Connection, which every Windows has. */
+  const windowsOs = navigator.userAgent.includes('Windows');
+
+  /** Menu items for where a session opens, after "Connect": the other way
+   *  from Settings, and with more than one session window open, each of them.
+   *  On Windows, RDP also offers Remote Desktop Connection instead of a tab. */
+  async function openInItems(protocol: Protocol, open: (to: OpenIn) => void): Promise<MenuItem[]> {
+    const windows = await api.tabWindows().catch(() => []);
+    const items: MenuItem[] = [];
+    if (protocol === 'rdp' && windowsOs) {
+      items.push({ label: 'Open with Remote Desktop Connection', icon: 'monitor', action: () => open({ kind: 'external' }) });
+    }
+    if (tree.settings.sessionTabs) {
+      items.push({ label: 'Open in new window', icon: 'window', action: () => open({ kind: 'newWindow' }) });
+    } else if (windows.length) {
+      items.push({ label: 'Open as a tab', icon: 'window', action: () => open({ kind: 'tab' }) });
+    }
+    if (windows.length > 1) {
+      for (const w of windows.slice(0, 5)) {
+        items.push({ label: `Open in “${windowName(w)}”`, action: () => open({ kind: 'window', label: w.label }) });
+      }
+    }
+    return items;
   }
 
   function openQuickConnect(initial = '') {
@@ -375,7 +399,7 @@
       if (next) clickRowSelectOnly(next);
     } else if (e.key === 'Enter' && row?.kind === 'connection') {
       e.preventDefault();
-      connect(row.connection.id);
+      connect(row.connection.id, openWay(e));
     } else if (e.key === 'ArrowRight' && row?.kind === 'folder') {
       open.add(row.folder.id);
     } else if (e.key === 'ArrowLeft' && row?.kind === 'folder') {
@@ -473,13 +497,19 @@
     dialog = { kind: 'move', item, name, current: folderOf(item) };
   }
 
-  function rowMenu(e: MouseEvent, row: Row) {
+  async function rowMenu(e: MouseEvent, row: Row) {
     e.preventDefault();
     e.stopPropagation();
+    const at = { x: e.clientX, y: e.clientY };
+    const openIn =
+      row.kind === 'connection'
+        ? await openInItems(row.connection.protocol, (to) => connect(row.connection.id, to))
+        : [];
     const items: MenuItem[] =
       row.kind === 'connection'
         ? [
             { label: 'Connect', icon: 'play', action: () => connect(row.connection.id) },
+            ...openIn,
             { label: 'Edit', action: () => go({ kind: 'connection', id: row.connection.id }) },
             'separator',
             { label: 'Move to…', icon: 'folder', action: () => askMove(itemOf(row)) },
@@ -497,7 +527,7 @@
             'separator',
             { label: 'Delete folder', icon: 'trash', danger: true, action: () => confirmDeleteFolder(row.folder) },
           ];
-    ctx = { x: e.clientX, y: e.clientY, items, for: rowId(row) };
+    ctx = { ...at, items, for: rowId(row) };
   }
 
   function treeMenu(e: MouseEvent) {
@@ -516,24 +546,27 @@
     };
   }
 
-  function openRecent(item: RecentItem) {
-    if (item.kind === 'saved') connect(item.id);
-    else quickConnect(item.q.protocol, item.q.address);
+  function openRecent(item: RecentItem, openIn?: OpenIn) {
+    if (item.kind === 'saved') connect(item.id, openIn);
+    else quickConnect(item.q.protocol, item.q.address, openIn);
   }
 
   /** Right-click on a connection or quick connect under Recent on Home. */
-  function recentMenu(e: MouseEvent, item: RecentItem) {
+  async function recentMenu(e: MouseEvent, item: RecentItem) {
     e.preventDefault();
+    const at = { x: e.clientX, y: e.clientY };
+    const protocol = item.kind === 'saved' ? item.c.protocol : item.q.protocol;
+    const openIn = await openInItems(protocol, (to) => openRecent(item, to));
     const edit: MenuItem =
       item.kind === 'saved'
         ? { label: 'Edit', action: () => go({ kind: 'connection', id: item.id }) }
         : { label: 'Save as connection…', icon: 'plus', action: () => saveQuick(item.q) };
     ctx = {
-      x: e.clientX,
-      y: e.clientY,
+      ...at,
       for: `recent:${item.id}`,
       items: [
         { label: 'Connect', icon: 'play', action: () => openRecent(item) },
+        ...openIn,
         edit,
         'separator',
         { label: 'Remove from Recent', icon: 'x', action: () => removeRecent(item.id) },
@@ -648,7 +681,7 @@
           onkeydown={(e) => {
             if (e.key === 'Escape') query = '';
             if (e.key !== 'Enter') return;
-            if (rows[0]?.kind === 'connection') connect(rows[0].connection.id);
+            if (rows[0]?.kind === 'connection') connect(rows[0].connection.id, openWay(e));
             else if (query.trim()) openQuickConnect(query.trim());
           }}
         />
@@ -725,7 +758,7 @@
               class:menu-on={ctx?.for === row.connection.id}
               style="padding-left: {row.path !== undefined ? 10 : 32 + row.depth * 16}px"
               onclick={() => clickRow(row)}
-              ondblclick={() => connect(row.connection.id)}
+              ondblclick={(e) => connect(row.connection.id, openWay(e))}
               title="{row.connection.host} (double-click to connect)"
               tabindex="-1"
             >
@@ -881,11 +914,11 @@
                         class="row"
                         class:menu-on={ctx?.for === `recent:${item.id}`}
                         title="{item.kind === 'saved' ? item.c.host : item.q.address} (double-click to connect)"
-                        ondblclick={() => openRecent(item)}
+                        ondblclick={(e) => openRecent(item, openWay(e))}
                         onkeydown={(e) => {
                           if (e.key !== 'Enter') return;
                           e.preventDefault();
-                          openRecent(item);
+                          openRecent(item, openWay(e));
                         }}
                         oncontextmenu={(e) => recentMenu(e, item)}
                       >

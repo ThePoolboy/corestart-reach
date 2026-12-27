@@ -1,19 +1,41 @@
+<script lang="ts" module>
+  export type Mode = 'connecting' | 'prompt' | 'shell' | 'closed';
+  type Pending = { kind: 'hostKey' } | { kind: 'text'; secret: boolean } | null;
+
+  /** What a tab shows, handed to the tab in another window that takes its session. */
+  interface Handoff {
+    screen: string;
+    mode: Mode;
+    status: string;
+    pending: Pending;
+    typed: string;
+  }
+</script>
+
 <script lang="ts">
   import { Channel } from '@tauri-apps/api/core';
-  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { FitAddon } from '@xterm/addon-fit';
+  import { SerializeAddon } from '@xterm/addon-serialize';
   import { Terminal } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { onMount } from 'svelte';
   import { api, errorText, type SshAnswer, type SshEvent } from '../lib/api';
   import { copyText, pasteText } from '../lib/clipboard';
 
-  // One SSH session in its own window. Login questions (host key, password,
-  // 2FA) are asked inside the terminal, the same way OpenSSH does.
-  let { session }: { session: string } = $props();
+  // One SSH session, in a tab of a session window. Login questions (host key,
+  // password, 2FA) are asked inside the terminal, the same way OpenSSH does.
+  let {
+    session,
+    mode = $bindable('connecting'),
+    onexit,
+  }: {
+    session: string;
+    /** For the tab's dot. */
+    mode?: Mode;
+    /** The remote shell exited: the tab should close. */
+    onexit: () => void;
+  } = $props();
 
-  type Mode = 'connecting' | 'prompt' | 'shell' | 'closed';
-  let mode = $state<Mode>('connecting');
   let status = $state('Connecting…');
   let container: HTMLDivElement;
 
@@ -52,9 +74,11 @@
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  const serializer = new SerializeAddon();
+  term.loadAddon(serializer);
 
   // What an in-terminal prompt is waiting for, and what has been typed so far.
-  let pending: { kind: 'hostKey' } | { kind: 'text'; secret: boolean } | null = null;
+  let pending: Pending = null;
   let typed = '';
 
   /** Terminal text needs \r\n line endings. */
@@ -100,12 +124,10 @@
         term.focus();
         break;
       case 'closed':
-        // You logged out of the shell: close the window, like a normal terminal.
+        // You logged out of the shell: close the tab, like a normal terminal.
         if (event.exited) {
-          getCurrentWindow()
-            .close()
-            .catch(() => term.write(`\r\n${DIM}${event.message} You can close this window.${RESET}\r\n`));
           mode = 'closed';
+          onexit();
           break;
         }
         term.write(`\r\n${DIM}${event.message} Press Enter to reconnect.${RESET}\r\n`);
@@ -155,18 +177,81 @@
     }
   }
 
+  // Output and events that arrive while a moved tab's screen is still being put
+  // back wait here, so they land after it.
+  let ready = true;
+  let waiting: (() => void)[] = [];
+
+  function deliver(run: () => void) {
+    if (ready) run();
+    else waiting.push(run);
+  }
+
+  function channels() {
+    const output = new Channel<ArrayBuffer | number[]>();
+    output.onmessage = (data) => deliver(() => term.write(new Uint8Array(data)));
+    const events = new Channel<SshEvent>();
+    events.onmessage = (event) => deliver(() => handle(event));
+    return { output, events };
+  }
+
   async function start() {
     mode = 'connecting';
     status = 'Connecting…';
-    const output = new Channel<ArrayBuffer | number[]>();
-    output.onmessage = (data) => term.write(new Uint8Array(data));
-    const events = new Channel<SshEvent>();
-    events.onmessage = handle;
+    ready = true;
+    const { output, events } = channels();
     try {
       await api.sshStart(session, term.cols, term.rows, output, events);
     } catch (e) {
       handle({ type: 'failed', message: errorText(e) });
     }
+  }
+
+  /** Take the session: one moved here from another window, or else a new one. */
+  async function attach(restore: boolean) {
+    ready = false;
+    waiting = [];
+    const { output, events } = channels();
+    let handoff: Handoff | null = null;
+    try {
+      handoff = (await api.sshAttach(session, output, events)) as Handoff | null;
+    } catch (e) {
+      ready = true;
+      handle({ type: 'failed', message: errorText(e) });
+      return;
+    }
+    if (handoff && restore) {
+      term.write(handoff.screen);
+      mode = handoff.mode;
+      status = handoff.status;
+      pending = handoff.pending;
+      typed = handoff.typed;
+    }
+    ready = true;
+    for (const run of waiting.splice(0)) run();
+    if (!handoff) {
+      start();
+    } else if (mode === 'shell') {
+      // This window may be another size.
+      fit.fit();
+      api.sshResize(session, term.cols, term.rows).catch(() => {});
+    }
+  }
+
+  /** What this tab shows, for the window its session is moving to. */
+  export function handoff(): Handoff {
+    const secret = pending?.kind === 'text' && pending.secret;
+    return { screen: serializer.serialize(), mode, status, pending, typed: secret ? '' : typed };
+  }
+
+  /** Moving the tab failed: take the session back. The screen is still here. */
+  export function reattach() {
+    attach(false);
+  }
+
+  export function focus() {
+    fit.fit();
+    term.focus();
   }
 
   // Shown in place of the copy/paste keys for a few seconds when they fail.
@@ -228,7 +313,7 @@
     observer.observe(container);
 
     term.focus();
-    start();
+    attach(true);
     return () => {
       observer.disconnect();
       term.dispose();

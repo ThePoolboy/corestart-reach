@@ -3,17 +3,16 @@ import './app.css';
 import { blockBrowserMenu, blockBrowserShortcuts } from './lib/desktop';
 import { initTheme } from './lib/theme.svelte';
 import App from './views/App.svelte';
-import SshSession from './views/SshSession.svelte';
+import SessionWindow from './views/SessionWindow.svelte';
 
-// One bundle, two kinds of window: the main manager and SSH session windows
-// (opened by Rust as index.html?view=ssh&session=<id>).
+// One bundle, two kinds of window: the main manager and session windows, whose
+// tabs hold SSH sessions (opened by Rust as index.html?view=tabs).
 const params = new URLSearchParams(location.search);
 const target = document.getElementById('app')!;
-const session = params.get('session');
 
 blockBrowserMenu();
-if (params.get('view') === 'ssh' && session) {
-  mount(SshSession, { target, props: { session } });
+if (params.get('view') === 'tabs') {
+  mount(SessionWindow, { target });
 } else {
   blockBrowserShortcuts();
   initTheme();

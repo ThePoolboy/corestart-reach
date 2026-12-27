@@ -1,9 +1,9 @@
 # Test checklist
 
-Run through this on each system: Windows 11, Fedora 44 Workstation (GNOME), Fedora 44 KDE
-Plasma Desktop, Ubuntu Desktop 26.04 LTS and Linux Mint 22.3 Cinnamon. Note the system and
-the build (commit or version) with anything that fails, plus the exact error text or a
-screenshot.
+Run through this on each system: Fedora KDE Plasma (Wayland), Linux Mint Cinnamon (X11)
+and Windows 11. Other systems are a bonus: GNOME and Ubuntu notes are kept below for when
+someone tries them. Note the system and the build (commit or version) with anything that
+fails, plus the exact error text or a screenshot.
 
 Get the packages from the latest green run under **Actions → Build → Artifacts**
 (see the README's Install section).
@@ -106,22 +106,22 @@ Get the packages from the latest green run under **Actions → Build → Artifac
 - [ ] Right-clicking anywhere other than the sidebar shows **no** browser menu
       (Back / Reload / Inspect).
 
-## 4. RDP
+## 4. RDP in Remote Desktop Connection (Windows)
+
+RDP opens in a tab now (section 5b). This section covers right-click → **Open with Remote
+Desktop Connection**, which only Windows has. Check the first three items in a tab too.
 
 - [ ] Connection with saved username, domain and password: opens already logged in.
 - [ ] Connection with no saved password: the login box asks, then connects. Try
       username + Domain field, `CORP\user`, and `user@corp.example.com`.
 - [ ] Quick connect (Ctrl+K) → RDP → host name, FQDN and IP (also `host:3390` if you
       have a non-standard port).
-- [ ] **Window** mode opens at about 80% of the screen. Linux: resizing it resizes the remote
-      desktop. **Full screen** mode fills the screen.
+- [ ] **Window** mode opens at about 80% of the screen. **Full screen** mode fills the screen.
 - [ ] **Window** mode on a laptop at 125% or 150% display scaling (Windows): the window
       fits on the screen with no scroll bars.
 - [ ] **Fixed size** (try 1280 × 720 and a custom size): the remote desktop has exactly
-      that resolution (check in the remote Settings → Display). Linux: resizing or
-      maximising the window scales the picture; no scroll bars, and on a screen smaller than
-      the size the window still fits. Windows: the picture is never stretched; a window
-      smaller than the size gets scroll bars.
+      that resolution (check in the remote Settings → Display). The picture is never
+      stretched; a window smaller than the size gets scroll bars.
 - [ ] **Window** mode (Windows): move and resize the window, disconnect, then open the
       connection again: it opens in the same place at the same size, with no scroll bars and
       the remote desktop filling it. Maximise it, disconnect, connect again: it opens maximised
@@ -136,13 +136,9 @@ Get the packages from the latest green run under **Actions → Build → Artifac
 - [ ] Switch a connection from Fixed size back to Window: it opens at the window's size again
       (Windows: Reach resets mstsc's settings in `Documents\Default.rdp` each time).
 - [ ] Copy and paste text both ways between the remote desktop and your machine.
-- [ ] **Flatpak:** the RDP window is sharp on a scaled display (125%, 150%), keyboard
-      shortcuts like Alt+Tab reach the remote desktop while it has focus (GNOME may ask
-      once to allow this), and sound plays.
 - [ ] Sign out of Windows, and Start → Disconnect: no error appears in Reach.
-- [ ] A wrong password shows a readable error in Reach (Linux) or mstsc's own message
-      (Windows).
-- [ ] **Windows only:** no "unknown remote connection" / publisher warning appears.
+- [ ] A wrong password shows mstsc's own message.
+- [ ] No "unknown remote connection" / publisher warning appears.
       `cmdkey /list` shows a `TERMSRV/<host>` entry while you're signed in.
 
 ## 5. SSH
@@ -170,14 +166,99 @@ Get the packages from the latest green run under **Actions → Build → Artifac
       whose screen was unplugged.
 - [ ] Ctrl+Shift+C / Ctrl+Shift+V copy and paste, both ways with other apps (on Linux, in the
       Flatpak on Wayland too).
-- [ ] `exit` closes the window. Rebooting the server instead leaves it open with
-      "Connection lost. Press Enter to reconnect", and Enter reconnects afterwards.
+- [ ] `exit` closes the tab (and the window, if it was the last tab). Rebooting the server
+      instead leaves it open with "Connection lost. Press Enter to reconnect", and Enter
+      reconnects afterwards.
+
+## 5a. Tabs (SSH and RDP)
+
+With **Settings → Sessions → As tabs in one window** (the default):
+
+- [ ] Open two SSH connections: the second one is a tab in the first one's window, which
+      comes to the front. The window title follows the tab you pick.
+- [ ] Shift+double-click (and Shift+Enter in the tree, in Recent and in search) opens a new
+      window. Right-click a connection → **Open in new window** does too.
+- [ ] With two session windows, click into one, then connect from the main window: the tab
+      goes to the window you used last. Right-click a connection → **Open in “…”** puts it in
+      the window you pick.
+- [ ] Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Up/Down switch tabs, also while typing in a
+      shell. Ctrl+Shift+Page Up/Down move the tab. Ctrl+Shift+W, the ×, and a middle-click
+      close it (Ctrl+W still deletes a word in bash). Dragging tabs reorders them.
+- [ ] Right-click a tab → **Move to new window** while `htop` or `vim` is running: the
+      session keeps going in the new window, the screen comes along, and `htop` redraws to the
+      new size. Same with **Move to “…”** into another window. Moving the last tab out of a
+      window closes that window.
+- [ ] Move a tab while it's asking for a password or the host key: answer it in the new
+      window and it logs in.
+- [ ] Close a window with two or more tabs: it asks first; **Cancel** keeps everything open.
+      A window with one tab closes without asking.
+- [ ] Move, resize or maximise a session window, close it, open a session: the new window
+      opens there. A second window opens a little down and right of it (not on Wayland).
+- [ ] **Linux (Wayland):** a tab added to a window behind other windows: the window comes to
+      the front, or at least its taskbar entry asks for attention.
+- [ ] **Windows:** with sessions open, **Update and restart** on the update banner says how
+      many open sessions it will end.
+
+With **Each in its own window**:
+
+- [ ] Every session opens in its own window, which reopens where that connection's window
+      was left. Shift+double-click or right-click → **Open as a tab** adds it to the window you
+      used last.
+
+## 5b. RDP in tabs
+
+Test on Windows and Linux, against a Windows PC (NLA on) and, if you have one, a Windows
+Server.
+
+- [ ] First connection to a computer: Reach shows **Trust …?** with the certificate's
+      fingerprint. **Don't connect** stops with a message; **Trust and connect** signs in with
+      the saved password. Connecting again doesn't ask.
+- [ ] Change the certificate (or delete the entry in `rdp_known_hosts.json` and trust a
+      different one): Reach warns that it changed before connecting.
+- [ ] Wrong password, computer off, wrong port, unknown name: each gives a plain message
+      and **Reconnect** / **Close tab**.
+- [ ] Keyboard: typing, Shift, Ctrl+C / Ctrl+V inside the remote, arrows, Home/End, Delete,
+      F1–F12 (not F11), numpad. Caps Lock on before you click in: the remote matches.
+      Switching tabs while holding a key doesn't leave it stuck.
+- [ ] Mouse: clicks, right-click menus, double-click, drag, wheel and touchpad scrolling. The
+      pointer changes shape (text cursor, resize arrows) and hides where the remote hides it.
+- [ ] Clipboard: copy text on this computer, click into the tab, paste: it arrives. Copy text
+      in the remote, paste on this computer. **Windows:** files copy both ways.
+- [ ] **Window** screen: resize the window or maximise it: the remote desktop follows.
+      **Fixed size**: alone in a new window, the window fits the desktop (up to
+      the screen); if the window is made smaller it's scaled down, never stretched.
+      **Full screen**: the window opens full screen; F11 leaves and re-enters full screen.
+- [ ] The first session decides the window. Open a **Fixed size** connection, then a
+      **Window** one and another **Fixed size** one (a different size) into the same window:
+      both later ones fill the tab exactly, with no bars, and follow the window when you
+      resize it. The first one keeps its fixed size. Move the first (fixed) tab into another tab
+      window: it fits that window, and stays fitted for the rest of the session, even if it's
+      later moved to a window of its own.
+- [ ] Display scaling above 100%: text in the remote is sharp and sized like local apps.
+- [ ] Pull the network cable (or turn off Wi-Fi) for a few seconds: the tab says it's
+      reconnecting and comes back.
+- [ ] Move an RDP tab to another window: the desktop comes along and keeps working.
+- [ ] Sign out of Windows in the tab: the tab closes. Close the tab: the remote session
+      disconnects (signing in again reconnects to it).
+- [ ] RDP and SSH tabs side by side in one window; Ctrl+Tab moves between them.
+- [ ] Windows: right-click an RDP connection → **Open with Remote Desktop Connection**: it
+      opens in mstsc as before. On Linux the item isn't there, even with FreeRDP installed.
+- [ ] A tab window shows the strip even with one tab. Open a second session into it: the
+      first session's desktop (fitted or fixed) doesn't change size.
+- [ ] A **Full screen** RDP connection opens in its own full-screen window with no tab
+      strip, even when a tab window is open. Connect something else: it goes to the tab
+      window, not the full-screen one. The full-screen window isn't offered under **Move to**
+      or **Open in**. A hint says how to leave; F11 or Ctrl+Alt+Enter leaves and enters full
+      screen (the remote doesn't get the key). Move the pointer to the top edge: a bar drops
+      down with Minimise, Leave full screen and Disconnect, and goes when you move away.
+- [ ] A session opened with Shift or **Open in new window** has no tab strip. Move a tab
+      into that window: the strip appears and stays. Ctrl+Shift+W still closes a lone tab.
 
 ## 6. Desktop behaviour
 
 - [ ] Start Reach again while it's open: the existing window comes to the front; no second
       copy starts.
-- [ ] Close the main window while an SSH window is open, then start Reach again: the main
+- [ ] Close the main window while a session window is open, then start Reach again: the main
       window comes back, still unlocked.
 - [ ] F5 and Ctrl+R in the main window do nothing (they must not reload the app).
 - [ ] Light and dark system themes both look right.

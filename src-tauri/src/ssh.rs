@@ -1,9 +1,14 @@
-//! SSH sessions shown in their own terminal window.
+//! SSH sessions, each shown in a tab of a session window (see `tabs.rs`).
 //!
-//! The main window asks for a session ([`Sessions::prepare`]) and opens an `ssh-<id>`
-//! window. That window calls `ssh_start` with two channels: raw terminal output
-//! and [`SshEvent`]s (status lines, host-key and password prompts). Keystrokes come
+//! The main window asks for a session ([`Sessions::prepare`]) and puts it in a tab.
+//! The tab calls `ssh_start` with two channels: raw terminal output and
+//! [`SshEvent`]s (status lines, host-key and password prompts). Keystrokes come
 //! back through `ssh_write`, answers to prompts through `ssh_answer`.
+//!
+//! A tab can move to another window while its session keeps running: the old tab
+//! lets go of the session ([`Sessions::detach`]) with a copy of its screen, and
+//! the new tab takes it ([`Sessions::attach`]). Whatever the server sends in
+//! between waits in the session's [`Sink`].
 //!
 //! Host keys are checked against the user's `~/.ssh/known_hosts`, shared with OpenSSH.
 
@@ -57,6 +62,74 @@ struct Entry {
     writer: Option<Arc<ChannelWriteHalf<client::Msg>>>,
     answer: Option<oneshot::Sender<SshAnswer>>,
     task: Option<JoinHandle<()>>,
+    sink: Arc<Mutex<Sink>>,
+    /// What the tab that let go of this session was showing, for the tab that
+    /// takes it. Only the interface reads it.
+    handoff: Option<serde_json::Value>,
+}
+
+/// Most output kept for a tab that is moving to another window. Moves take a
+/// moment, so this is only reached if the new window never opens.
+const HELD_LIMIT: usize = 4 << 20;
+
+/// Where a session's output and events go: the tab showing it. While the tab
+/// moves to another window there is none, and everything waits in `held`.
+#[derive(Default)]
+struct Sink {
+    output: Option<Channel<InvokeResponseBody>>,
+    events: Option<Channel<SshEvent>>,
+    held: Vec<Held>,
+    held_bytes: usize,
+}
+
+enum Held {
+    Output(Vec<u8>),
+    Event(SshEvent),
+}
+
+impl Sink {
+    /// False when the tab's window is gone.
+    fn output(&mut self, data: &[u8]) -> bool {
+        match &self.output {
+            Some(channel) => channel.send(InvokeResponseBody::Raw(data.to_vec())).is_ok(),
+            None => {
+                self.held_bytes += data.len();
+                self.held.push(Held::Output(data.to_vec()));
+                // Drop the oldest output, never an event.
+                while self.held_bytes > HELD_LIMIT {
+                    let Some(i) = self.held.iter().position(|h| matches!(h, Held::Output(_))) else { break };
+                    if let Held::Output(old) = self.held.remove(i) {
+                        self.held_bytes -= old.len();
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    fn event(&mut self, event: SshEvent) {
+        match &self.events {
+            Some(channel) => {
+                let _ = channel.send(event);
+            }
+            None => self.held.push(Held::Event(event)),
+        }
+    }
+
+    /// Send to a tab from now on, starting with whatever waited for it.
+    fn connect(&mut self, output: Channel<InvokeResponseBody>, events: Channel<SshEvent>) {
+        self.output = Some(output);
+        self.events = Some(events);
+        self.held_bytes = 0;
+        for held in std::mem::take(&mut self.held) {
+            match held {
+                Held::Output(data) => {
+                    self.output(&data);
+                }
+                Held::Event(event) => self.event(event),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -67,14 +140,22 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Register a session for a window that is about to open. Returns its id.
+    /// Register a session for a tab that is about to open. Returns its id.
     pub fn prepare(&self, target: Resolved) -> String {
         let id = uuid::Uuid::new_v4().simple().to_string();
-        self.lock().insert(id.clone(), Entry { target, writer: None, answer: None, task: None });
+        let entry = Entry {
+            target,
+            writer: None,
+            answer: None,
+            task: None,
+            sink: Arc::default(),
+            handoff: None,
+        };
+        self.lock().insert(id.clone(), entry);
         id
     }
 
-    /// Connect (or reconnect) the session, streaming into the window's channels.
+    /// Connect (or reconnect) the session, streaming into the tab's channels.
     pub fn start(
         &self,
         id: &str,
@@ -83,7 +164,7 @@ impl Sessions {
         output: Channel<InvokeResponseBody>,
         events: Channel<SshEvent>,
     ) -> Result<()> {
-        let target = {
+        let (target, sink) = {
             let mut map = self.lock();
             let entry = map.get_mut(id).ok_or_else(|| msg("This session has expired."))?;
             if let Some(task) = entry.task.take() {
@@ -91,13 +172,17 @@ impl Sessions {
             }
             entry.writer = None;
             entry.answer = None;
-            entry.target.clone()
+            entry.handoff = None;
+            // Nothing from the run that was just stopped belongs on the new one.
+            *lock(&entry.sink) = Sink::default();
+            lock(&entry.sink).connect(output, events);
+            (entry.target.clone(), entry.sink.clone())
         };
-        let ui = Ui { id: id.to_string(), sessions: self.clone(), events };
+        let ui = Ui { id: id.to_string(), sessions: self.clone(), sink };
         let sessions = self.clone();
         let session_id = id.to_string();
         let task = tauri::async_runtime::spawn(async move {
-            let result = run(&ui, target, cols, rows, output).await;
+            let result = run(&ui, target, cols, rows).await;
             if let Some(entry) = sessions.lock().get_mut(&session_id) {
                 entry.writer = None;
                 entry.answer = None;
@@ -137,7 +222,35 @@ impl Sessions {
         }
     }
 
-    /// The window was closed: drop the connection and forget the session.
+    /// The tab is moving to another window: hold output until the new tab takes
+    /// the session, and keep `handoff` for it.
+    pub fn detach(&self, id: &str, handoff: serde_json::Value) -> Result<()> {
+        let mut map = self.lock();
+        let entry = map.get_mut(id).ok_or_else(|| msg("This session has ended."))?;
+        let mut sink = lock(&entry.sink);
+        sink.output = None;
+        sink.events = None;
+        entry.handoff = Some(handoff);
+        Ok(())
+    }
+
+    /// A tab takes over a session another tab let go of. Returns what that tab was
+    /// showing, or `None` for a session no tab has shown yet (the tab then calls
+    /// `start`).
+    pub fn attach(
+        &self,
+        id: &str,
+        output: Channel<InvokeResponseBody>,
+        events: Channel<SshEvent>,
+    ) -> Result<Option<serde_json::Value>> {
+        let mut map = self.lock();
+        let entry = map.get_mut(id).ok_or_else(|| msg("This session has expired."))?;
+        let Some(handoff) = entry.handoff.take() else { return Ok(None) };
+        lock(&entry.sink).connect(output, events);
+        Ok(Some(handoff))
+    }
+
+    /// The tab or its window was closed: drop the connection and forget the session.
     pub fn close(&self, id: &str) {
         if let Some(entry) = self.lock().remove(id)
             && let Some(task) = entry.task
@@ -147,17 +260,26 @@ impl Sessions {
     }
 }
 
-/// Talks to the session window.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Talks to the session's tab.
 #[derive(Clone)]
 struct Ui {
     id: String,
     sessions: Sessions,
-    events: Channel<SshEvent>,
+    sink: Arc<Mutex<Sink>>,
 }
 
 impl Ui {
     fn emit(&self, event: SshEvent) {
-        let _ = self.events.send(event);
+        lock(&self.sink).event(event);
+    }
+
+    /// False when the tab's window is gone.
+    fn output(&self, data: &[u8]) -> bool {
+        lock(&self.sink).output(data)
     }
 
     fn status(&self, message: impl Into<String>) {
@@ -271,7 +393,6 @@ async fn run(
     target: Resolved,
     cols: u32,
     rows: u32,
-    output: Channel<InvokeResponseBody>,
 ) -> std::result::Result<SshEvent, String> {
     ui.status(format!("Connecting to {}:{}…", target.host, target.port));
 
@@ -327,7 +448,7 @@ async fn run(
     while let Some(message) = reader.wait().await {
         match message {
             ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                if output.send(InvokeResponseBody::Raw(data.to_vec())).is_err() {
+                if !ui.output(&data) {
                     break; // window is gone
                 }
             }
@@ -339,7 +460,7 @@ async fn run(
     }
     let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
     Ok(match exit_status {
-        // The shell exited (`exit`, `logout`, Ctrl+D): the window closes itself.
+        // The shell exited (`exit`, `logout`, Ctrl+D): the tab closes itself.
         Some(code) => SshEvent::Closed {
             message: format!("Logged out (exit code {code})."),
             exited: true,

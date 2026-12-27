@@ -1,11 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "terminal",
-  "description": "SSH windows may copy/paste clipboard text and close themselves when the shell exits.",
-  "windows": ["ssh-*"],
+  "description": "Session windows may copy/paste clipboard text, show the open tab in their title, go full screen (and back, or minimise, from the full-screen bar), fit a fixed-size remote desktop, and close themselves (after asking, when several tabs are open).",
+  "windows": ["tabs-*"],
   "permissions": [
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text",
-    "core:window:allow-close"
+    "core:window:allow-close",
+    "core:window:allow-current-monitor",
+    "core:window:allow-destroy",
+    "core:window:allow-is-maximized",
+    "core:window:allow-minimize",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-set-size",
+    "core:window:allow-set-title"
   ]
 }

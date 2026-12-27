@@ -1,4 +1,6 @@
-//! Where each saved connection's session window was left, so it opens there again.
+//! Where session windows were left, so they open there again: one place shared by
+//! windows of tabs, and with tabs off, one for each saved connection's window (and
+//! its mstsc window).
 //!
 //! Kept in `windows.json` beside the data file, not inside it: a session can end
 //! while Reach is locked, and window positions only make sense on the computer
@@ -98,18 +100,34 @@ pub fn positions_work() -> bool {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
     windows: BTreeMap<Uuid, Placement>,
+    /// Where the last window of tabs was left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tabs: Option<Placement>,
 }
+
+/// Which remembered place a session window uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// A window of tabs.
+    Tabs,
+    /// A saved connection's own window (tabs off).
+    Connection(Uuid),
+}
+
+/// How far each extra window of tabs opens from the remembered place, so it
+/// doesn't hide the one already there.
+const CASCADE: i32 = 32;
 
 pub struct Store {
     path: PathBuf,
-    saved: Mutex<BTreeMap<Uuid, Placement>>,
-    /// Open SSH windows, by window label: their connection, and where the window
-    /// is now (`None` until it's first moved or resized).
-    open: Mutex<HashMap<String, (Uuid, Option<Placement>)>>,
+    saved: Mutex<File>,
+    /// Open session windows, by window label: which place they keep, and where the
+    /// window is now (`None` until it's first moved or resized).
+    open: Mutex<HashMap<String, (Key, Option<Placement>)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,58 +140,84 @@ impl Store {
         let saved = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
-            .map(|f| f.windows)
             .unwrap_or_default();
         Self { path, saved: Mutex::new(saved), open: Mutex::default() }
     }
 
     pub fn get(&self, id: Uuid) -> Option<Placement> {
-        lock(&self.saved).get(&id).copied()
+        lock(&self.saved).windows.get(&id).copied()
     }
 
     pub fn set(&self, id: Uuid, placement: Placement) {
         let mut saved = lock(&self.saved);
-        if saved.insert(id, placement) != Some(placement) {
+        if saved.windows.insert(id, placement) != Some(placement) {
             self.write(&saved);
+        }
+    }
+
+    fn get_key(&self, key: Key) -> Option<Placement> {
+        match key {
+            Key::Tabs => lock(&self.saved).tabs,
+            Key::Connection(id) => self.get(id),
+        }
+    }
+
+    fn set_key(&self, key: Key, placement: Placement) {
+        match key {
+            Key::Tabs => {
+                let mut saved = lock(&self.saved);
+                if saved.tabs.replace(placement) != Some(placement) {
+                    self.write(&saved);
+                }
+            }
+            Key::Connection(id) => self.set(id, placement),
         }
     }
 
     /// Drop the positions of connections that `keep` says are gone.
     pub fn retain(&self, keep: impl Fn(&Uuid) -> bool) {
         let mut saved = lock(&self.saved);
-        let before = saved.len();
-        saved.retain(|id, _| keep(id));
-        if saved.len() != before {
+        let before = saved.windows.len();
+        saved.windows.retain(|id, _| keep(id));
+        if saved.windows.len() != before {
             self.write(&saved);
         }
     }
 
     /// Only a convenience: if it can't be written, windows open at their usual size.
-    fn write(&self, saved: &BTreeMap<Uuid, Placement>) {
-        let file = File { windows: saved.clone() };
-        let Ok(json) = serde_json::to_vec_pretty(&file) else { return };
+    fn write(&self, file: &File) {
+        let Ok(json) = serde_json::to_vec_pretty(file) else { return };
         let temp = self.path.with_extension("json.tmp");
         if let Err(e) = std::fs::write(&temp, json).and_then(|_| std::fs::rename(&temp, &self.path)) {
             eprintln!("Couldn't save window positions to {}: {e}", self.path.display());
         }
     }
 
-    /// Show an SSH window that was built hidden: where this connection's window was
-    /// left, or else centred at 80% of the screen, the size of an RDP window in
-    /// Window mode. Quick connects (`id` = `None`) always get the latter.
-    pub fn show_ssh(&self, window: &WebviewWindow, id: Option<Uuid>) {
-        let saved = id.and_then(|id| self.get(id));
+    /// Show a session window that was built hidden: where its kind of window was
+    /// last left, or else centred at 80% of the screen, the size of an RDP window
+    /// in Window mode. A quick connect's own window (`key` = `None`) always gets
+    /// the latter, and isn't remembered. Each window of tabs already open moves a
+    /// new one a little down and right.
+    pub fn show_session(&self, window: &WebviewWindow, key: Option<Key>) {
+        let mut saved = key.and_then(|k| self.get_key(k));
+        if key == Some(Key::Tabs)
+            && let Some(p) = &mut saved
+            && let Some((x, y)) = p.position
+        {
+            let others = lock(&self.open).values().filter(|(k, _)| *k == Key::Tabs).count() as i32;
+            p.position = Some((x + others * CASCADE, y + others * CASCADE));
+        }
         match saved {
             Some(p) => place(window, p),
             None => crate::show_sized(window, 0.8),
         }
-        if let Some(id) = id {
+        if let Some(key) = key {
             let now = saved.or_else(|| snapshot(&window.as_ref().window()));
-            lock(&self.open).insert(window.label().to_string(), (id, now));
+            lock(&self.open).insert(window.label().to_string(), (key, now));
         }
     }
 
-    /// An SSH window moved or changed size.
+    /// A session window moved or changed size.
     pub fn window_changed<R: Runtime>(&self, window: &Window<R>) {
         let mut open = lock(&self.open);
         let Some((_, now)) = open.get_mut(window.label()) else { return };
@@ -190,10 +234,11 @@ impl Store {
         }
     }
 
-    /// An SSH window closed: remember where it was.
+    /// A session window closed: remember where it was.
     pub fn window_closed(&self, label: &str) {
-        if let Some((id, Some(placement))) = lock(&self.open).remove(label) {
-            self.set(id, placement);
+        let closed = lock(&self.open).remove(label);
+        if let Some((key, Some(placement))) = closed {
+            self.set_key(key, placement);
         }
     }
 }
@@ -285,6 +330,11 @@ mod tests {
         // Deleted connections are forgotten.
         store.retain(|id| *id == b);
         assert_eq!(Store::load(path.clone()).get(a), None);
+
+        // Windows of tabs share one place, kept beside the connections' own.
+        store.set_key(Key::Tabs, ssh);
+        let store = Store::load(path.clone());
+        assert_eq!((store.get_key(Key::Tabs), store.get(b)), (Some(ssh), Some(rdp)));
 
         // A broken file is ignored, not an error.
         std::fs::write(&path, "{not json").unwrap();

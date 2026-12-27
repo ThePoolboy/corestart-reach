@@ -302,6 +302,13 @@
     },
     {
         "type": "file",
+        "url": "https://registry.npmjs.org/@xterm/addon-serialize/-/addon-serialize-0.14.0.tgz",
+        "sha512": "bad7b24d4d4492b41ad94c7a3ffb859767f3997238ea3cb9ba840c28438cd1f293ca25bb7129f45ab15e9c79b9bcee6e1175ff1a9c16fc58082efbf7af459b90",
+        "dest-filename": "b24d4d4492b41ad94c7a3ffb859767f3997238ea3cb9ba840c28438cd1f293ca25bb7129f45ab15e9c79b9bcee6e1175ff1a9c16fc58082efbf7af459b90",
+        "dest": "flatpak-node/npm-cache/_cacache/content-v2/sha512/ba/d7"
+    },
+    {
+        "type": "file",
         "url": "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz",
         "sha512": "4d0c037501adc300edfb67202832e7d0845a4b162ed6d4948e029aad20e450cd193624915c5a63c44b2f73f66073992ae68989f95d1af3f908336583dec30e62",
         "dest-filename": "037501adc300edfb67202832e7d0845a4b162ed6d4948e029aad20e450cd193624915c5a63c44b2f73f66073992ae68989f95d1af3f908336583dec30e62",
@@ -711,6 +718,12 @@
         "contents": "27dc0433cef8018acc4c5bfcd3abb99d003e29fb\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/lightningcss-android-arm64/-/lightningcss-android-arm64-1.33.0.tgz\", \"integrity\": \"sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==\", \"time\": 0, \"size\": 3632951, \"metadata\": {\"url\": \"https://registry.npmjs.org/lightningcss-android-arm64/-/lightningcss-android-arm64-1.33.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "c5b1556426611d1d97f1b14b99f9792c2f496970d48ef1fbeb0a09f05d53",
         "dest": "flatpak-node/npm-cache/_cacache/index-v5/02/83"
+    },
+    {
+        "type": "inline",
+        "contents": "28b4ae48e4d0c6ec4aa51b333355d042074b227e\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@xterm/addon-serialize/-/addon-serialize-0.14.0.tgz\", \"integrity\": \"sha512-uteyTU1EkrQa2Ux6P/uFl2fzmXI46jy5uoQMKEOM0fKTyiW7cSn0WrFenHm5vO5uEXX/GpwW/FgILvv3r0WbkA==\", \"time\": 0, \"size\": 54965, \"metadata\": {\"url\": \"https://registry.npmjs.org/@xterm/addon-serialize/-/addon-serialize-0.14.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "aa3f8e4b11801d7aa0a51d2da05570a80e1e733974271e1cc9abb0021ce5",
+        "dest": "flatpak-node/npm-cache/_cacache/index-v5/e7/15"
     },
     {
         "type": "inline",
