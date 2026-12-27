@@ -10,7 +10,7 @@ under GPL-3.0.
 
 <table>
   <tr>
-    <td><img src="screenshots/ssh.png" alt="An SSH session in its own terminal window"></td>
+    <td><img src="screenshots/ssh.png" alt="An SSH session in a terminal window"></td>
     <td><img src="screenshots/rdp.png" alt="An RDP session to a Windows server"></td>
   </tr>
   <tr>
@@ -79,7 +79,7 @@ themselves up to date, and need nothing else installed.
 | Linux | Open **[thepoolboy.github.io/corestart-reach](https://thepoolboy.github.io/corestart-reach/)** and click **Install**, or run `flatpak install --user https://thepoolboy.github.io/corestart-reach/corestart-reach.flatpakref` |
 
 - **Windows** shows "Windows protected your PC" the first time, because Reach isn't
-  code-signed yet. Click **More info → Run anyway**. After that Reach updates itself (see
+  code-signed (see [Code signing](#code-signing)). Click **More info → Run anyway**. After that Reach updates itself (see
   [Updates](#updates)).
 - **Everyone on a Windows computer:** choose "Anyone who uses this computer" in the installer, or
   install silently from an admin command prompt with `Corestart-Reach_<version>_x64-setup.exe /S /AllUsers`.
@@ -264,29 +264,31 @@ you time, you can help keep it going. Donations are optional and don't unlock an
 The same links are in Reach under **Settings → Support Reach**. Starring the repository,
 reporting bugs and telling others about Reach help too.
 
-## Code signing policy
+## Code signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+The Windows installer isn't code-signed, so Windows SmartScreen warns the first time you
+run it. Reach applied for free code signing from the
+[SignPath Foundation](https://signpath.org), but wasn't accepted: their program is for open
+source projects that are already widely used, and Reach isn't yet. It may apply again later.
 
-Only the Windows downloads on the [Releases](https://github.com/ThePoolboy/corestart-reach/releases)
-page are signed: the installer and the Reach program inside it. They are built by
-GitHub Actions from the tagged commit in this repository, and nothing built anywhere else
-is signed. Test builds from the Actions tab aren't signed.
+What you can rely on instead:
 
-| Role | Members |
-| --- | --- |
-| Committers and reviewers | [ThePoolboy](https://github.com/ThePoolboy) |
-| Approvers | [ThePoolboy](https://github.com/ThePoolboy) |
+- The installers on the [Releases](https://github.com/ThePoolboy/corestart-reach/releases)
+  page are built by GitHub Actions from the tagged commit in this repository, and each
+  build's log is public under **Actions**. Test builds from the Actions tab are built the
+  same way, from the branch they name.
+- Reach on Windows only installs an update that carries the project's updater signature,
+  tied to its version (see [Updates](#updates)).
+- The Flatpak repository is signed with the project's
+  [repository key](https://thepoolboy.github.io/corestart-reach/corestart-reach.gpg).
 
-Committers can change the source directly. Changes from anyone else are reviewed by a
-reviewer before they're merged. An approver checks and approves every signing request.
+## Privacy
 
-**Privacy:** This program will not transfer any information to other networked systems
-unless specifically requested by the user or the person installing or operating it. The
-only connections Reach makes are the RDP and SSH sessions you open; on Windows, the update
-check described under [Updates](#updates), which can be turned off in Settings; and the
-Support Reach links, which open in your browser only when you click them.
+Reach doesn't send any information to other systems unless you, or the person who
+installed or runs it, ask it to. The only connections Reach makes are the RDP and SSH
+sessions you open; on Windows, the update check described under [Updates](#updates),
+which can be turned off in Settings; and the Support Reach links, which open in your
+browser only when you click them.
 
 ## License
 
